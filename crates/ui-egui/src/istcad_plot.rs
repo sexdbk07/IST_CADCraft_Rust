@@ -18,8 +18,10 @@
 //! page setup), Plot PDF and Close. Everything plots through `plot` and `pagesetup`, as the
 //! automation interface does.
 //!
-//! iStCAD's scaled lineweights, default lineweight and its layout viewport card have no
-//! equivalent in the `plot` command yet.
+//! Scale lineweights (model space: lineweights follow the plot scale, at least 0.05 mm) and the
+//! default lineweight (what objects with the Default lineweight plot at) go to `plot` as
+//! `scaleLineweights` and `defaultLineweight`. iStCAD's layout viewport card has no equivalent
+//! yet.
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, TextureHandle, vec2};
 use serde_json::{Value, json};
@@ -113,6 +115,9 @@ pub(crate) struct Settings {
     pub offset_mm: (f64, f64),
     pub style: usize,
     pub lineweights: bool,
+    /// Lineweights follow the plot scale (model space), and what Default lineweight plots at (mm).
+    pub scale_lineweights: bool,
+    pub default_lw: f64,
     pub open_after: bool,
     /// The pen being set (an index colour, 1–255), and a count of pen changes so the preview
     /// follows them.
@@ -141,6 +146,8 @@ impl Settings {
             offset_mm: (0.0, 0.0),
             style: 2,
             lineweights: true,
+            scale_lineweights: false,
+            default_lw: 0.25,
             open_after: true,
             pen: 1,
             pens_rev: 0,
@@ -184,6 +191,8 @@ impl Settings {
             "margins": [m, m, m, m],
             "fit": self.fit,
             "lineweights": self.lineweights,
+            "scaleLineweights": self.scale_lineweights,
+            "defaultLineweight": self.default_lw.clamp(0.0, 2.11),
         });
         let Some(o) = p.as_object_mut() else { return p };
         if let Some((_, table)) = STYLES.get(self.style)
@@ -714,6 +723,7 @@ fn left_column(ui: &mut egui::Ui, s: &mut Settings, model: bool, area: Option<(f
                 ui.label(RichText::new(format!("{} 1 mm = {} {units}", crate::tl!("Scale"), trim(k))).size(11.5).color(MUTED));
             }
         });
+        ui.checkbox(&mut s.scale_lineweights, crate::tl!("Scale lineweights"));
     });
     card(ui, "Plot style", |ui| {
         let mut choice = s.style;
@@ -721,7 +731,12 @@ fn left_column(ui: &mut egui::Ui, s: &mut Settings, model: bool, area: Option<(f
             choice = i;
         }
         s.style = choice.min(STYLES.len() - 1);
-        ui.checkbox(&mut s.lineweights, crate::tl!("Plot object lineweights"));
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.lineweights, crate::tl!("Plot object lineweights"));
+            ui.label(RichText::new(crate::tl!("default")).color(MUTED));
+            ui.add(egui::DragValue::new(&mut s.default_lw).speed(0.01).range(0.0..=2.11).max_decimals(2).update_while_editing(false));
+            ui.label(RichText::new("mm").color(MUTED));
+        });
         ui.checkbox(&mut s.open_after, crate::tl!("Open PDF after plot"));
         if s.style == 3 {
             edit = pen_table(ui, s, pens);
@@ -875,6 +890,8 @@ mod tests {
             offset_mm: (0.0, 0.0),
             style: 2,
             lineweights: true,
+            scale_lineweights: false,
+            default_lw: 0.25,
             open_after: false,
             pen: 1,
             pens_rev: 0,

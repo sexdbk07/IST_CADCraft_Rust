@@ -61,6 +61,8 @@ pub struct HatchDlgState {
     pub remove_loops: Vec<usize>,
     /// A HATCHPICK the dialog started that hasn't ended yet.
     pub picking: Option<PickMode>,
+    /// That pick is Inherit Properties: the hatch picked gives its fill, nothing else changes.
+    pub inherit: bool,
     /// The last command error, shown in the dialog.
     pub error: Option<String>,
     /// The drawing the dialog belongs to (`DocState::uid`).
@@ -105,6 +107,7 @@ pub fn create_state(d: &Drawing, uid: u64, gradient: bool) -> HatchDlgState {
         loop_outer: Vec::new(),
         remove_loops: Vec::new(),
         picking: None,
+        inherit: false,
         error: None,
         uid,
         space: Space::Model,
@@ -350,7 +353,14 @@ pub fn resume(app: &mut CadApp) {
         return;
     }
     st.picking = None;
-    if mode == PickMode::Hatch {
+    if std::mem::take(&mut st.inherit) {
+        // Inherit Properties: the first hatch picked gives its fill; cancelled, nothing changes.
+        let from = picks.and_then(|p| app.session.doc().ok().and_then(|d| edit_state(d, st.uid, p.handles)));
+        match from {
+            Some(from) => inherit(&mut st.fill, &from.fill),
+            None => st.error = Some(crate::tl!("Pick a hatch to take its properties.").to_string()),
+        }
+    } else if mode == PickMode::Hatch {
         let next = picks.and_then(|p| app.session.doc().ok().and_then(|d| edit_state(d, st.uid, p.handles)));
         let Some(mut next) = next else { return };
         next.space = st.space.clone();
@@ -360,6 +370,13 @@ pub fn resume(app: &mut CadApp) {
     }
     app.hatch_dlg = Some(st);
     app.ui.dialog = Some("hatch".into());
+}
+
+/// Inherit Properties: take `from`'s pattern or gradient, scale, angle, associativity and island
+/// detection; the origin and the boundaries stay.
+pub fn inherit(fill: &mut Fill, from: &Fill) {
+    let (specified, origin, origin_mode) = (fill.specified, fill.origin, std::mem::take(&mut fill.origin_mode));
+    *fill = Fill { specified, origin, origin_mode, ..from.clone() };
 }
 
 /// OK: run the dialog's command. True when the dialog closes; a failed command keeps it open
@@ -389,6 +406,7 @@ enum Action {
     Ok,
     Cancel,
     Pick(PickMode),
+    Inherit,
 }
 
 fn shape_label(name: &str) -> &'static str {
@@ -470,6 +488,12 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             *open = false;
         }
         Action::Pick(mode) => start_pick(app, mode),
+        Action::Inherit => {
+            if let Some(st) = app.hatch_dlg.as_mut() {
+                st.inherit = true;
+            }
+            start_pick(app, PickMode::Hatch);
+        }
         Action::None => {
             if !*open {
                 app.hatch_dlg = None;
@@ -589,6 +613,10 @@ fn options_ui(ui: &mut egui::Ui, st: &mut HatchDlgState, action: &mut Action) {
         }
         ui.separator();
     }
+    if ui.button(crate::tl!("Inherit Properties")).on_hover_text(crate::tl!("Pick a hatch to use its pattern, scale, angle and options")).clicked() {
+        *action = Action::Inherit;
+    }
+    ui.separator();
     ui.strong(crate::tl!("Options"));
     ui.checkbox(&mut st.fill.associative, crate::tl!("Associative"));
     if st.edit.is_empty() {

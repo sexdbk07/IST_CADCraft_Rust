@@ -42,6 +42,17 @@ pub fn plot(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
         }
         _ => d,
     };
+    // `defaultLineweight` (mm): what objects with the Default lineweight plot at (LWDEFAULT).
+    let with_default;
+    let d = match opts.get("defaultLineweight").and_then(Value::as_f64).filter(|mm| (0.0..=2.11).contains(mm)) {
+        Some(mm) => {
+            let mut c = d.clone();
+            c.header.set_i64("LWDEFAULT", (mm * 100.0).round() as i64);
+            with_default = c;
+            &with_default
+        }
+        None => d,
+    };
     match opts.get("output").and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref() {
         None | Some("pdf") => pdf::plot(d, space, opts),
         Some("png") => png(d, space, opts),
@@ -109,7 +120,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     // The world point at the image centre, mapped through the same paper origin as PDF.
     let center = from + (half - to) / s;
     let view = raster::View { center, scale: k * s, width, height };
-    let px_per_mm = if lineweights { (k / sheet.unit_mm) as f32 } else { 0.0 };
+    let px_per_mm = if lineweights { (k / sheet.unit_mm * pdf::lineweight_scale(&o, space, s * sheet.unit_mm)) as f32 } else { 0.0 };
     let ro = raster::RasterOptions { background: Rgb(255, 255, 255), hairline: 1.0, px_per_mm, antialias: true };
     let mut pm = raster::render(&list, &view, &ro).ok_or_else(|| IoError::Format("render failed".into()))?;
     if placed {
@@ -161,6 +172,25 @@ mod tests {
         let mut d = Drawing::new_metric();
         d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(100.0, 50.0, 0.0) })).unwrap();
         d
+    }
+
+    /// `defaultLineweight` sets what the Default lineweight plots at, and `scaleLineweights`
+    /// multiplies model-space lineweights by the plot scale.
+    #[test]
+    fn default_and_scaled_lineweights() {
+        let d = drawing();
+        let text = |o: serde_json::Value| String::from_utf8_lossy(&plot(&d, &Space::Model, &o).unwrap()).into_owned();
+        let plain = text(json!({"compress": false}));
+        let heavy = text(json!({"compress": false, "defaultLineweight": 1.0}));
+        assert_ne!(plain, heavy, "a heavier default lineweight");
+        let mut d1 = d.clone();
+        d1.header.set_i64("LWDEFAULT", 100);
+        assert_eq!(heavy, String::from_utf8_lossy(&plot(&d1, &Space::Model, &json!({"compress": false})).unwrap()), "as LWDEFAULT 1.00 mm plots");
+        let scaled = text(json!({"compress": false, "scaleLineweights": true}));
+        assert_ne!(plain, scaled, "the fitted scale changes the line width");
+        // A layout plots its lineweights as they are.
+        let layout = Space::Paper(d.layouts[0].name.clone());
+        assert_eq!(plot(&d, &layout, &json!({})).unwrap(), plot(&d, &layout, &json!({"scaleLineweights": true})).unwrap());
     }
 
     #[test]

@@ -470,3 +470,30 @@ fn edit_mode_leaves_out_a_selected_hatch_the_viewport_does_not_draw() {
     assert_eq!(app.hatch_dlg.as_ref().map(|d| d.edit.clone()), Some(Vec::new()), "a hatch the viewport does not draw must not be edited");
     assert!(app.session.running.is_some(), "HATCHPICK must be asking for a hatch");
 }
+
+/// Inherit Properties picks a hatch and takes its pattern, scale and angle, keeping the
+/// boundaries picked; cancelled, the dialog comes back unchanged.
+#[test]
+fn inherit_properties_takes_the_picked_hatchs_fill() {
+    let (mut app, _) = app_with_rect();
+    let hx = app.session.execute("hatch", &json!({ "points": [[5, 5]], "pattern": "ANSI37", "scale": 3, "angle": 30 })).unwrap()["handle"].as_str().unwrap().to_string();
+    open_create(&mut app, false);
+    app.hatch_dlg.as_mut().unwrap().points.push([1.0, 1.0]);
+    app.hatch_dlg.as_mut().unwrap().inherit = true;
+    start_pick(&mut app, PickMode::Hatch);
+    app.session.input(cadcraft_engine::Input::Pick(vec![Handle::parse_hex(&hx).unwrap()])).unwrap();
+    resume(&mut app);
+    let st = app.hatch_dlg.clone().expect("the dialog is back");
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+    assert!(st.edit.is_empty(), "still creating");
+    assert_eq!((st.fill.pattern.as_str(), st.fill.scale), ("ANSI37", 3.0));
+    assert!((st.fill.angle - 30.0).abs() < 1e-9);
+    assert_eq!(st.points, vec![[1.0, 1.0]], "the boundaries stay");
+    // Cancelled: back unchanged.
+    app.hatch_dlg.as_mut().unwrap().inherit = true;
+    start_pick(&mut app, PickMode::Hatch);
+    app.session.cancel();
+    resume(&mut app);
+    assert_eq!(app.hatch_dlg.as_ref().map(|s| s.fill.pattern.as_str()), Some("ANSI37"));
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+}

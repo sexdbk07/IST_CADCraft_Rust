@@ -103,6 +103,9 @@ pub struct PdfOptions {
     /// Plot objects with their transparency (PDF alpha). `None` = the page setup's "Plot
     /// transparency" (off for model space).
     pub plot_transparency: Option<bool>,
+    /// Model space: lineweights grow and shrink with the plot scale (paper mm per drawing unit),
+    /// at least 0.05 mm, as iStCAD's "Scale lineweights" does. Layouts plot them as they are.
+    pub scale_lineweights: bool,
 }
 
 impl Default for PdfOptions {
@@ -127,6 +130,7 @@ impl Default for PdfOptions {
             margins: None,
             hyperlinks: true,
             plot_transparency: None,
+            scale_lineweights: false,
         }
     }
 }
@@ -134,7 +138,8 @@ impl Default for PdfOptions {
 impl PdfOptions {
     /// Parse `{paper?, width?, height?, landscape?, fit?, scale?, center?, offset?: [x,y] mm,
     /// lineweights?, compress?, title?, window?: [[x1, y1], [x2, y2]], margins?: [l, b, r, t] (mm),
-    /// hyperlinks?: bool, plotTransparency?: bool}`.
+    /// hyperlinks?: bool, plotTransparency?: bool, scaleLineweights?: bool}` (`defaultLineweight`
+    /// is applied by [`crate::plotter::plot`]).
     pub fn from_json(v: &Value) -> PdfOptions {
         let num = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
         let paper_mm = match (num("width"), num("height")) {
@@ -163,6 +168,7 @@ impl PdfOptions {
             margins: margins(v.get("margins")),
             hyperlinks: v.get("hyperlinks").and_then(Value::as_bool).unwrap_or(true),
             plot_transparency: v.get("plotTransparency").and_then(Value::as_bool),
+            scale_lineweights: v.get("scaleLineweights").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 }
@@ -530,6 +536,8 @@ struct SheetPage {
     links: Vec<(Bounds2, String)>,
     /// Page label: the layout name.
     label: String,
+    /// What lineweights are multiplied by ([`PdfOptions::scale_lineweights`]); 1 as they are.
+    lw_scale: f64,
 }
 
 /// `o` with a layout's saved page setup filled in where the options don't say: its plot window,
@@ -557,6 +565,12 @@ pub(crate) fn with_saved_setup(d: &Drawing, space: &Space, o: &PdfOptions) -> Pd
         o.center = Some(saved.center);
     }
     o
+}
+
+/// What a plot multiplies lineweights by: the plot scale (`mm_per_unit`, paper mm per drawing
+/// unit) for model space with "Scale lineweights", else 1.
+pub(crate) fn lineweight_scale(o: &PdfOptions, space: &Space, mm_per_unit: f64) -> f64 {
+    if o.scale_lineweights && matches!(space, Space::Model) && mm_per_unit.is_finite() && mm_per_unit > 0.0 { mm_per_unit } else { 1.0 }
 }
 
 /// Plot one space.
@@ -622,7 +636,8 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
         }
     }
     let links = links(&list, &map, &clip_pt, links_to);
-    Ok(SheetPage { media, list, map, clip_pt, layers, links, label: sheet_name(space) })
+    let lw_scale = lineweight_scale(o, space, map.s * unit_mm);
+    Ok(SheetPage { media, list, map, clip_pt, layers, links, label: sheet_name(space), lw_scale })
 }
 
 /// Source and destination origins for the shared model-space PDF/PNG placement behavior.
@@ -902,6 +917,8 @@ fn marks(s: &mut Surface<'_>, p: &SheetPage, groups: &Groups, fonts: &mut fonts:
         // A wipeout's mask always hides what is under it.
         let t = if prim.kind == Kind::Mask { 0 } else { prim.transparency.min(cadcraft_render::MAX_TRANSPARENCY) };
         let w = f64::from(prim.lw) * PT_PER_MM;
+        // Scaled lineweights stay at least 0.05 mm, as iStCAD plots them.
+        let w = if p.lw_scale != 1.0 && w > 0.0 { (w * p.lw_scale).max(0.05 * PT_PER_MM) } else { w };
         let w = if w.is_finite() && w > 0.0 { w.min(100.0) } else { 0.0 };
         let m = Mark { rgb, t, w };
         if !matches!(prim.kind, Kind::Tris | Kind::Mask) {
