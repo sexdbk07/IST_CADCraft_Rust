@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{name?: \"G1\" | \"G1,G2\" | [names]} | {handles?} (default the selection: every group holding one of the objects) → {ungrouped: [names]}")
             .interactive(|_| Ok(Box::new(UngroupM::default()))),
         CommandSpec::new("groupedit", "Group Edit", run_groupedit)
-            .params("{name, add?: [handles], remove?: [handles], rename?: new name} → {name, members}. Removing every member deletes the group.")
+            .params("{name, add?: [handles], remove?: [handles], rename?: new name, description?: text, selectable?: bool, reorder?: {from, to, count? (default 1)} (member positions from 0: the `count` members at `from` move to `to`)} → {name, members}. Removing every member deletes the group.")
             .interactive(|_| Ok(Box::new(GroupEditM::default()))),
         CommandSpec::new("groups.list", "List Groups", run_list)
             .params("{} → {groups: [{name, description, selectable, unnamed, members: [handles]}]}")
@@ -314,8 +314,38 @@ fn run_groupedit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(n) = new_name {
         rename(s, i, n)?;
     }
+    if let Some(r) = p.get("reorder").filter(|r| !r.is_null()) {
+        let at = |k: &str, default: Option<usize>| -> Result<usize> {
+            match r.get(k) {
+                Some(v) => v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad("groupedit", format!("`reorder.{k}` must be a position from 0"))),
+                None => default.ok_or_else(|| bad("groupedit", format!("`reorder.{k}` is required"))),
+            }
+        };
+        let (from, to, count) = (at("from", None)?, at("to", None)?, at("count", Some(1))?);
+        reorder(s, i, from, to, count)?;
+    }
+    if let Some(d) = p.get("description").and_then(Value::as_str) {
+        s.doc_mut()?.groups[i].description = d.chars().filter(|c| !c.is_control()).take(1024).collect();
+    }
+    if let Some(on) = p.get("selectable").and_then(Value::as_bool) {
+        s.doc_mut()?.groups[i].selectable = on;
+    }
     let g = s.doc()?.groups.get(i).ok_or_else(|| bad("groupedit", "no such group"))?;
     Ok(json!({ "name": g.name, "members": g.members.len() }))
+}
+
+/// Move the `count` members at position `from` of the group at `i` to position `to` (positions
+/// of the remaining members, from 0), as the Object Grouping dialog's Re-order does.
+fn reorder(s: &mut Session, i: usize, from: usize, to: usize, count: usize) -> Result<()> {
+    let g = s.doc_mut()?.groups.get_mut(i).ok_or_else(|| bad("groupedit", "no such group"))?;
+    let n = g.members.len();
+    if count == 0 || from >= n || from + count > n {
+        return Err(bad("groupedit", format!("`reorder`: the group has {n} members (positions 0 to {})", n.saturating_sub(1))));
+    }
+    let moved: Vec<Handle> = g.members.drain(from..from + count).collect();
+    let to = to.min(g.members.len());
+    g.members.splice(to..to, moved);
+    Ok(())
 }
 
 fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {

@@ -170,3 +170,19 @@ fn copying_a_whole_group_makes_a_group_of_the_copies() {
     s.execute("copy", &json!({ "handles": hex(&hs[..1]), "from": [0, 0], "to": [40, 0] })).unwrap();
     assert_eq!(groups(&s).len(), 2);
 }
+
+/// GROUPEDIT's Object Grouping dialog changes: description, selectable, and Re-order (members
+/// moved by position, refused past the end).
+#[test]
+fn groupedit_description_selectable_and_reorder() {
+    let (mut s, hs) = three_lines();
+    s.execute("group", &json!({ "name": "Row", "handles": hex(&hs) })).unwrap();
+    s.execute("groupedit", &json!({ "name": "Row", "description": "seats", "selectable": false, "reorder": { "from": 0, "to": 2 } })).unwrap();
+    let g = &s.doc().unwrap().groups[0];
+    assert_eq!((g.description.as_str(), g.selectable), ("seats", false));
+    assert_eq!(g.members, vec![hs[1], hs[2], hs[0]], "the first member moved to the end");
+    s.execute("groupedit", &json!({ "name": "Row", "reorder": { "from": 1, "to": 0, "count": 2 } })).unwrap();
+    assert_eq!(s.doc().unwrap().groups[0].members, vec![hs[2], hs[0], hs[1]]);
+    assert!(s.execute("groupedit", &json!({ "name": "Row", "reorder": { "from": 2, "to": 0, "count": 2 } })).is_err());
+    assert_eq!(s.doc().unwrap().groups[0].members, vec![hs[2], hs[0], hs[1]], "a refused re-order changes nothing");
+}
