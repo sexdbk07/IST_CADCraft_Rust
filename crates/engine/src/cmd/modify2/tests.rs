@@ -796,3 +796,20 @@ fn offset_polyline_cuts_out_folded_loops() {
     s.execute("offset", &json!({"handle": eight, "distance": 0.5, "side": [-5, 0]})).unwrap();
     assert_eq!(poly(&last(&s)).vertices.len(), 4, "the source's own crossing stays");
 }
+
+/// With arcs too: a loop folded across a rounded step is cut out, and an arc cut at the
+/// crossing keeps its centre and radius.
+#[test]
+fn offset_polyline_cuts_out_loops_across_arcs() {
+    let mut s = Session::new();
+    // A long arc (centre (10, -20), radius 20.0…) then a short step down and on.
+    let pl = pline(&mut s, json!([{"p": [0, 0], "bulge": -0.2}, [20, 0], [20, -1], [21, -1], [21, 0], [40, 0]]), false);
+    s.execute("offset", &json!({"handle": pl, "distance": 2, "side": [10, 30]})).unwrap();
+    let p = poly(&last(&s));
+    // The step's loop is gone: no vertex dips below the offset band.
+    assert!(p.vertices.iter().all(|v| v.p.y > 1.0), "{:?}", p.vertices);
+    // The first piece is still an arc about the same centre.
+    let (arc, _) = cadcraft_geom::bulge_to_arc(p.vertices[0].p, p.vertices[1].p, p.vertices[0].bulge).expect("an arc");
+    let (src, _) = cadcraft_geom::bulge_to_arc(Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), -0.2).unwrap();
+    assert!(arc.center.near(src.center, 1e-6) && (arc.radius - (src.radius + 2.0)).abs() < 1e-6, "{arc:?} vs {src:?}");
+}

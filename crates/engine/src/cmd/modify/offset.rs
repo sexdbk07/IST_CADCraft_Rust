@@ -207,48 +207,60 @@ pub(crate) fn offset_polyline(pl: &Polyline, d: f64) -> Option<Vec<PolyVertex>> 
     Some(verts)
 }
 
-/// Cut out the loops an offset folds into where it is wider than a notch or step of the source
-/// (a straight-sided offset only): where two segments that don't touch cross, the vertices
-/// between go when they lie closer to the source than the offset distance, the crossing taking
-/// their place, as AutoCAD trims them. Loops that belong to the source (it crosses itself)
-/// stay.
+/// Cut out the loops an offset folds into where it is wider than a notch or step of the source:
+/// where two segments that don't touch cross, the vertices between go when they lie closer to
+/// the source than the offset distance, the crossing taking their place (an arc cut there keeps
+/// its centre and radius), as AutoCAD trims them. Loops that belong to the source (it crosses
+/// itself) stay.
 pub(crate) fn remove_loops(mut verts: Vec<PolyVertex>, closed: bool, source: &Polyline, dist: f64) -> Vec<PolyVertex> {
-    if verts.iter().any(|v| v.bulge != 0.0) || verts.len() > 1500 || !(dist > 0.0) {
+    if verts.len() > 1500 || !(dist > 0.0) {
         return verts;
     }
     let too_close = |p: Vec2| source.closest(p).is_some_and(|c| c.dist(p) < dist * (1.0 - 1e-6));
+    // The bulge of the part of arc segment `s` from `a` to `b`.
+    let part = |s: &Segment, a: Vec2, b: Vec2| match s {
+        Segment::Line(_) => 0.0,
+        Segment::Arc { arc, ccw } => {
+            let sweep = if *ccw { ccw_sweep(arc.center.angle_to(a), arc.center.angle_to(b)) } else { ccw_sweep(arc.center.angle_to(b), arc.center.angle_to(a)) };
+            cadcraft_geom::arc_to_bulge(if *ccw { sweep } else { -sweep })
+        }
+    };
     for _ in 0..verts.len() {
-        let n = verts.len();
-        let segs = if closed { n } else { n.saturating_sub(1) };
-        let seg = |i: usize| (verts[i % n].p, verts[(i + 1) % n].p);
+        let segs = Polyline { vertices: verts.clone(), closed }.segments();
+        let n = segs.len();
         let mut cut = None;
-        'search: for i in 0..segs {
-            for j in i + 2..segs {
-                if closed && i == 0 && j == segs - 1 {
+        'search: for i in 0..n {
+            for j in i + 2..n {
+                if closed && i == 0 && j == n - 1 {
                     continue;
                 }
-                let ((a, b), (c, e)) = (seg(i), seg(j));
-                let Some((x, t, u)) = cadcraft_geom::line_line_infinite(a, b, c, e) else { continue };
-                if !((-1e-9..=1.0 + 1e-9).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&u)) {
+                let (si, sj) = (&segs[i], &segs[j]);
+                // The crossing nearest the start of segment i.
+                let Some(x) = cadcraft_geom::intersect_segments(si, sj).into_iter().min_by(|a, b| a.dist(si.start()).total_cmp(&b.dist(si.start()))) else {
                     continue;
-                }
-                // The loop runs over vertices i+1 ..= j: a stray one is closer to the source than
-                // the offset.
-                if (i + 1..=j).any(|k| too_close(verts[k].p)) {
+                };
+                // The loop runs over vertices i+1 ..= j (and the arcs between): a stray piece lies
+                // closer to the source than the offset.
+                let stray = (i + 1..=j).any(|k| too_close(verts[k].p)) || (i + 1..j).any(|k| too_close(segs[k].mid()));
+                if stray {
                     cut = Some((i, j, x));
                     break 'search;
                 }
             }
         }
         let Some((i, j, x)) = cut else { break };
-        verts.splice(i + 1..=j, [PolyVertex::new(x)]);
+        let (si, sj) = (segs[i].clone(), segs[j].clone());
+        verts[i].bulge = part(&si, si.start(), x);
+        let at_x = PolyVertex { p: x, bulge: part(&sj, x, sj.end()), start_width: 0.0, end_width: 0.0 };
+        verts.splice(i + 1..=j, [at_x]);
     }
     // Repeated points and straight runs left by the cuts.
     verts.dedup_by(|b, a| a.p.near(b.p, 1e-9));
     let mut k = 1;
     while k + 1 < verts.len() {
         let (a, b, c) = (verts[k - 1].p, verts[k].p, verts[k + 1].p);
-        if (b - a).cross(c - b).abs() <= 1e-9 * (c - a).len().max(1.0) && (b - a).dot(c - b) > 0.0 {
+        let straight = verts[k - 1].bulge == 0.0 && verts[k].bulge == 0.0;
+        if straight && (b - a).cross(c - b).abs() <= 1e-9 * (c - a).len().max(1.0) && (b - a).dot(c - b) > 0.0 {
             verts.remove(k);
         } else {
             k += 1;
