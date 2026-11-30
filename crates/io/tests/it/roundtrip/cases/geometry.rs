@@ -224,6 +224,7 @@ pub(crate) fn hatches() -> Vec<Case> {
             case(
                 &format!("hatch/solid/style={style}"),
                 EntityKind::Hatch(Hatch {
+                    mpolygon: false,
                     pattern: "SOLID".into(),
                     solid: true,
                     loops: vec![HatchLoop { vertices: vertices.clone(), outer: true, boundary_flags: Some(3), sources: Vec::new() }],

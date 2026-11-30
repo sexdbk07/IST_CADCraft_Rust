@@ -13,6 +13,7 @@ fn square() -> HatchLoop {
 
 fn hatch(pattern: &str, scale: f64, angle: f64, origin: Vec2, lines: Vec<PatternLine>) -> Hatch {
     Hatch {
+        mpolygon: false,
         pattern: pattern.into(),
         solid: false,
         loops: vec![square()],
@@ -145,4 +146,23 @@ fn hostile_pattern_definitions_are_capped() {
     let mut d = Drawing::new_imperial();
     d.add(&Space::Model, Common::default(), EntityKind::Hatch(h)).expect("add");
     let _ = cadcraft_render::build(&d, &Space::Model, &cadcraft_render::Options::default());
+}
+
+/// An MPolygon is saved as a HATCH marked as one and read back as an MPolygon; an MPOLYGON entity
+/// (its version before the pattern name, then a HATCH's groups) reads as one too.
+#[test]
+fn mpolygon_reads_and_survives_a_save() {
+    let mp = Hatch { mpolygon: true, solid: true, pattern: "SOLID".into(), ..hatch("SOLID", 1.0, 0.0, Vec2::ZERO, Vec::new()) };
+    let text = save(mp.clone());
+    let back = first_hatch(&text);
+    assert!(back.mpolygon, "the marker brings it back as an MPolygon");
+    assert_eq!(back.loops.len(), 1);
+    assert!(!first_hatch(&save(hatch("SOLID", 1.0, 0.0, Vec2::ZERO, Vec::new()))).mpolygon, "a plain hatch stays one");
+
+    let native = "0\nSECTION\n2\nENTITIES\n0\nMPOLYGON\n5\n2A\n8\n0\n100\nAcDbEntity\n100\nAcDbMPolygon\n70\n1\n10\n0\n20\n0\n30\n0\n210\n0\n220\n0\n230\n1\n2\nANSI31\n70\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n4\n20\n0\n10\n4\n20\n3\n10\n0\n20\n3\n75\n0\n76\n1\n52\n0\n41\n1\n77\n0\n78\n0\n0\nENDSEC\n0\nEOF\n";
+    let h = first_hatch(native);
+    assert!(h.mpolygon);
+    assert!(!h.solid, "the version number is not read as the solid fill flag");
+    assert_eq!(h.pattern, "ANSI31");
+    assert_eq!(h.loops.first().map(|l| l.vertices.len()), Some(4));
 }

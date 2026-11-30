@@ -1369,6 +1369,7 @@ mod hatch_pattern_pick_tests {
     fn ansi31_hatch(loops: Vec<HatchLoop>) -> Drawing {
         let mut d = Drawing::new_metric();
         let hatch = Hatch {
+            mpolygon: false,
             pattern: "ANSI31".into(),
             solid: false,
             loops,
@@ -1407,6 +1408,7 @@ mod hatch_pattern_pick_tests {
     fn solid_hatch(loops: Vec<HatchLoop>, style: u8) -> Drawing {
         let mut d = Drawing::new_metric();
         let hatch = Hatch {
+            mpolygon: false,
             pattern: "SOLID".into(),
             solid: true,
             loops,

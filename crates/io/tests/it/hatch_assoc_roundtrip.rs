@@ -11,6 +11,7 @@ fn square(x0: f64, s: f64) -> Vec<PolyVertex> {
 
 fn hatch(loops: Vec<HatchLoop>, associative: bool) -> Hatch {
     Hatch {
+        mpolygon: false,
         pattern: "ANSI31".into(),
         solid: false,
         loops,

@@ -184,6 +184,7 @@ fn hostile_sources_never_panic() {
     let mut sources = vec![Handle(u64::MAX), Handle(0), rh];
     sources.extend((1..10_000).map(Handle));
     let k = EntityKind::Hatch(Hatch {
+        mpolygon: false,
         pattern: "ANSI31".into(),
         solid: false,
         loops: vec![

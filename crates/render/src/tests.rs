@@ -80,6 +80,7 @@ fn hatch_pattern_and_solid() {
         PolyVertex::new(Vec2::new(0.0, 4.0)),
     ];
     let h = Hatch {
+        mpolygon: false,
         pattern: "ANSI31".into(),
         solid: false,
         loops: vec![HatchLoop { vertices: sq.clone(), outer: true, boundary_flags: None, sources: Vec::new() }],
@@ -512,6 +513,7 @@ fn table_title_is_centred_and_merged() {
 fn pattern_hatch(pattern: &str, scale: f64, (x0, y0, x1, y1): (f64, f64, f64, f64)) -> Hatch {
     let sq = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| PolyVertex::new(Vec2::new(x, y)));
     Hatch {
+        mpolygon: false,
         pattern: pattern.into(),
         solid: false,
         loops: vec![HatchLoop { vertices: sq.to_vec(), outer: true, boundary_flags: None, sources: Vec::new() }],

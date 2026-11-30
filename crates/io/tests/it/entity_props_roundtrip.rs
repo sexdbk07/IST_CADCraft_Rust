@@ -116,6 +116,7 @@ fn point_angle_roundtrips() {
 
 fn hatch(pattern: &str, gradient: Option<Gradient>) -> Hatch {
     Hatch {
+        mpolygon: false,
         pattern: pattern.into(),
         solid: pattern == "SOLID",
         loops: vec![HatchLoop { vertices: square(10.0), outer: true, boundary_flags: None, sources: Vec::new() }],

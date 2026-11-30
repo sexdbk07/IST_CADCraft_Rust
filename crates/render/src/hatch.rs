@@ -23,6 +23,23 @@ fn is_set(cancel: Option<&AtomicBool>) -> bool {
 
 pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, lw: f32, tol: f64) {
     let loops = fill_loops(h, tol);
+    // An MPOLYGON draws its boundary loops too, over its fill.
+    if h.mpolygon {
+        fill_and_pattern(b, ctx, e, h, rgb, lw, &loops);
+        for l in &loops {
+            if let Some(first) = l.first() {
+                let mut ring = l.clone();
+                ring.push(*first);
+                b.polyline(ctx, rgb, lw, &ring);
+            }
+        }
+        return;
+    }
+    fill_and_pattern(b, ctx, e, h, rgb, lw, &loops);
+}
+
+/// The fill (solid, gradient or background) and pattern lines of hatch `h` in `loops`.
+fn fill_and_pattern(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, lw: f32, loops: &[Vec<Vec2>]) {
     // Gradient and background colours given ByLayer follow the hatch's own layer.
     let layer = if e.common.layer == "0" { ctx.block_layer.as_deref().unwrap_or("0") } else { e.common.layer.as_str() };
     let layer_color = ctx.layer_color(layer).unwrap_or(Color::Index(7));
@@ -499,6 +516,7 @@ pub fn pattern_swatch(lines: &[PatternLine], side: f64) -> Vec<Vec<Vec2>> {
         return Vec::new();
     }
     let h = Hatch {
+        mpolygon: false,
         pattern: String::new(),
         solid: false,
         loops: Vec::new(),
@@ -689,6 +707,7 @@ mod tests {
         };
         let loop2 = loop1.clone();
         let hatch = Hatch {
+            mpolygon: false,
             origin: Vec2::ZERO,
             pattern: "SOLID".into(),
             solid: true,

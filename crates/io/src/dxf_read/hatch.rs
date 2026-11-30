@@ -85,7 +85,10 @@ pub(super) fn hatch(tags: &[Tag], t: &T, curves: &mut CurvePoints) -> Option<Ent
     // of some patterns (AR-CONC) only approximate AutoCAD's, and drawing them at the file's scale
     // could be hundreds of times denser than the hatch the author saw.
     let pattern_lines = if solid { Vec::new() } else { pattern_definition(tags, scale, angle, origin) };
+    // Saved by CADCraft as a HATCH with a marker (`1000 MPOLYGON` in its xdata).
+    let mpolygon = crate::dxf_ext::xdata(tags, crate::dxf_ext::APP).iter().any(|x| x.code == 1000 && x.str() == "MPOLYGON");
     Some(EntityKind::Hatch(Hatch {
+        mpolygon,
         pattern: pattern.to_ascii_uppercase(),
         solid,
         loops,
@@ -100,6 +103,28 @@ pub(super) fn hatch(tags: &[Tag], t: &T, curves: &mut CurvePoints) -> Option<Ent
         background,
         pattern_lines,
     }))
+}
+
+/// An MPOLYGON (DXF Reference: MPOLYGON): a HATCH's groups with a version number (the first 70,
+/// before the pattern name) and polyline loops only. Read as a hatch flagged as an MPolygon (its
+/// fill colour, 63, is not kept: the fill takes the object's colour).
+pub(super) fn mpolygon(tags: &[Tag], curves: &mut CurvePoints) -> Option<EntityKind> {
+    let name_at = tags.iter().position(|x| x.code == 2);
+    let mut skipped = false;
+    let mut v: Vec<Tag> = Vec::with_capacity(tags.len());
+    for (i, tag) in tags.iter().enumerate() {
+        match tag.code {
+            70 if !skipped && name_at.is_some_and(|n| i < n) => skipped = true,
+            92 => v.push(Tag::i(92, tag.i64() | 2)),
+            _ => v.push(tag.clone()),
+        }
+    }
+    let mut k = hatch(&v, &T(&v), curves)?;
+    if let EntityKind::Hatch(h) = &mut k {
+        h.mpolygon = true;
+        h.associative = false;
+    }
+    Some(k)
 }
 
 fn seek_code(tags: &[Tag], index: &mut usize, code: i32) {

@@ -682,6 +682,7 @@ impl Decoder<'_> {
             return;
         }
         self.push(EntityKind::Hatch(Hatch {
+            mpolygon: false,
             pattern: "SOLID".into(),
             solid: true,
             loops: vec![HatchLoop { vertices, outer: true, boundary_flags: None, sources: Vec::new() }],

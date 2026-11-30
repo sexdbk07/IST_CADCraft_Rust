@@ -904,13 +904,21 @@ fn extrusion(w: &mut W, e: &Entity) {
 /// readers get the origin through the pattern lines' base points (43/44), the background isn't
 /// carried. Appended to the gradient's `CADCRAFT` xdata when there is one.
 fn hatch_xdata(w: &mut W, h: &Hatch) {
-    if h.origin == Vec2::ZERO && h.background.is_none() {
+    let placed = h.origin != Vec2::ZERO || h.background.is_some();
+    if !placed && !h.mpolygon {
         return;
     }
     if h.gradient.is_none() {
         w.s(1001, dxf_ext::APP);
     }
-    w.s(1000, "HATCH");
-    w.p(1011, h.origin.to3(0.0));
-    w.s(1000, h.background.map(Color::name).unwrap_or_default());
+    if placed {
+        w.s(1000, "HATCH");
+        w.p(1011, h.origin.to3(0.0));
+        w.s(1000, h.background.map(Color::name).unwrap_or_default());
+    }
+    // An MPolygon is saved as a HATCH (other programs see its fill, not its edges) marked so
+    // CADCraft reads it back as an MPolygon.
+    if h.mpolygon {
+        w.s(1000, "MPOLYGON");
+    }
 }

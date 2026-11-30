@@ -17,6 +17,7 @@ fn user_linetypes_and_patterns_survive_dxf() {
     let steps = pat.items.first().unwrap().clone();
     let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].into_iter().map(|(x, y)| PolyVertex::new(Vec2::new(x, y))).collect();
     let h = Hatch {
+        mpolygon: false,
         pattern: steps.name.clone(),
         solid: false,
         loops: vec![HatchLoop { vertices: square, outer: true, boundary_flags: None, sources: Vec::new() }],

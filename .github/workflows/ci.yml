@@ -39,7 +39,7 @@ jobs:
       - name: Engine command tests
         run: "cargo test --locked -p cadcraft-engine --lib -- cmd:: lasso grips:: snap::tests::intersection"
       - name: Engine Properties and groups tests
-        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_ path_array table_wrap"
+        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_ path_array table_wrap mpolygon"
       - name: UI unit tests (iStCAD shell + theme)
         run: cargo test --locked -p cadcraft-ui-egui --lib -- istcad theme lasso groupdlg matchdlg inherit_properties preview_then toldlg layout_viewport_card web_autosave
       - name: IO unit tests (DXF/DWG text and attributes)
@@ -47,9 +47,9 @@ jobs:
       - name: PDF text tests
         run: cargo test --locked -p cadcraft-io --test pdf_text
       - name: IO integration tests (dimension marks)
-        run: cargo test --locked -p cadcraft-io --test it -- dim_marks mleader_roots
+        run: cargo test --locked -p cadcraft-io --test it -- dim_marks mleader_roots mpolygon
       - name: Render integration tests (hatch patterns)
-        run: cargo test --locked -p cadcraft-render --test it -- pattern_swatches brick_joints alternate_tolerances
+        run: cargo test --locked -p cadcraft-render --test it -- pattern_swatches brick_joints alternate_tolerances mpolygon
       - name: Render unit tests (display-list chunk cache)
         run: cargo test --locked -p cadcraft-render --lib -- chunk_cache
 

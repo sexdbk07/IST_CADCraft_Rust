@@ -108,6 +108,7 @@ mod mleader_text_edit;
 mod mline;
 mod mocoro;
 mod modify_curves;
+mod mpolygon;
 mod mtext_columns;
 mod mtext_options;
 mod mtext_ortho;

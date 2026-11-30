@@ -365,6 +365,7 @@ pub fn resume(app: &mut CadApp) {
             None => st.error = Some(crate::tl!("Pick a hatch to take its properties.").to_string()),
         }
     } else if mode == PickMode::Hatch {
+        mpolygon: false,
         let next = picks.and_then(|p| app.session.doc().ok().and_then(|d| edit_state(d, st.uid, p.handles)));
         let Some(mut next) = next else { return };
         next.space = st.space.clone();

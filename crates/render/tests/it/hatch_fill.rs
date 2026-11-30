@@ -14,6 +14,7 @@ fn square(lo: f64, hi: f64) -> HatchLoop {
 
 fn hatch(pattern: &str, loops: Vec<HatchLoop>) -> Hatch {
     Hatch {
+        mpolygon: false,
         pattern: pattern.into(),
         solid: pattern == "SOLID",
         loops,
@@ -221,4 +222,18 @@ fn compact_patterns_stop_at_the_swatch_limits() {
     let runs = cadcraft_render::pattern_swatch(&lines, 1.0);
     assert!(!runs.is_empty() && runs.len() <= 4000, "{}", runs.len());
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+/// An MPolygon draws its boundary loops over its fill; a plain solid hatch draws only the fill.
+#[test]
+fn mpolygon_draws_its_boundary_with_its_fill() {
+    let loops = || vec![square(0.0, 10.0), square(2.0, 8.0)];
+    let plain = draw(hatch("SOLID", loops()), "0");
+    let mp = draw(Hatch { mpolygon: true, ..hatch("SOLID", loops()) }, "0");
+    let outlines = |l: &DisplayList| l.prims.iter().filter(|p| p.kind == Kind::Polyline).count();
+    assert_eq!(outlines(&plain), 0);
+    assert_eq!(outlines(&mp), 2, "one outline per loop");
+    assert!((tri_area(&mp, None) - tri_area(&plain, None)).abs() < 1e-9, "the same fill");
+    // The outlines run along the loops: the outer one reaches the corner (10, 10).
+    assert!(mp.prims.iter().filter(|p| p.kind == Kind::Polyline).any(|p| mp.points(p).iter().any(|q| q.near(Vec2::new(10.0, 10.0), 1e-9))));
 }

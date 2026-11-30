@@ -543,6 +543,7 @@ impl Collector {
         }
         let verts = loops.iter().map(|l| l.vertices.len()).sum();
         let hatch = Hatch {
+            mpolygon: false,
             pattern: "SOLID".into(),
             solid: true,
             loops,

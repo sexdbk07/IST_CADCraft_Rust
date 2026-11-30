@@ -46,6 +46,9 @@ pub struct Hatch {
     /// standard library (unit scale and angle, like the library's; empty otherwise).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pattern_lines: Vec<crate::library::PatternLine>,
+    /// An MPOLYGON: the fill draws its boundary loops as well, and is saved as MPOLYGON.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mpolygon: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

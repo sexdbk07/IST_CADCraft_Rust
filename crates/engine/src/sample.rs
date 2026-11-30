@@ -137,6 +137,7 @@ pub fn bracket() -> Drawing {
     // Section hatch on the solid parts (two regions around the bore).
     let hatch = |a: Vec2, bb: Vec2| {
         EntityKind::Hatch(Hatch {
+            mpolygon: false,
             pattern: "ANSI31".into(),
             solid: false,
             loops: vec![HatchLoop { vertices: rect_vertices(a, bb), outer: true, boundary_flags: None, sources: Vec::new() }],

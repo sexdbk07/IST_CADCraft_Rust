@@ -37,6 +37,10 @@ pub fn specs() -> Vec<CommandSpec> {
             // Typed with nothing selected it asks for objects, as in AutoCAD, rather than converting none.
             .interactive(|_| Ok(Box::new(SelectRun::new("region", "REGION")))),
         CommandSpec::new("hatchedit", "Hatch Edit", edit::run_hatchedit).menu(&["Modify", "Object", "Hatch..."]).alias(&["he", "-hatchedit"]).params("{handles?, pattern?, scale?, angle?, gradient?: {name?, color1?, color2?, angle? (degrees), centered?} (makes or changes a gradient fill; `pattern` turns it back), associative?: bool (false unlinks; true links each loop to a closed object of the same shape, or to `boundary` objects), boundary?: [hex], addPoints?: [[x,y]], addBoundary?: [hex], removeLoops?: [zero-based index] (geometry edits require one hatch), style?, origin? | originMode?, separate?: true, recreate?: \"polyline\"|\"region\", associate?: bool (link to the recreated boundary)}").interactive(|s| Ok(Box::new(edit::HatchEditM::new(s)))),
+        CommandSpec::new("mpolygon", "MPolygon", run_mpolygon)
+            .menu(&["Draw", "MPolygon"])
+            .params("{handles?: closed polylines, circles and other closed objects (the outer one and its holes), pattern? (default SOLID), scale?, angle? (degrees), keep?: bool (default false: the objects become the MPolygon)} → {handle}")
+            .interactive(|_| Ok(Box::new(SelectRun::new("mpolygon", "MPOLYGON")))),
         CommandSpec::new("hatchgenerateboundary", "Generate Boundary", edit::run_hatchgenerateboundary)
             .params("{handles?} (a closed polyline around each boundary loop of the hatches, which stay as they are) → handles")
             .interactive(|_| Ok(Box::new(SelectRun::new("hatchgenerateboundary", "HATCHGENERATEBOUNDARY")))),
@@ -353,6 +357,7 @@ impl HatchSettings {
         }
         let solid = self.gradient.is_some() || self.pattern == "SOLID";
         EntityKind::Hatch(Hatch {
+            mpolygon: false,
             pattern: if self.gradient.is_some() { "SOLID".into() } else { self.pattern.clone() },
             solid,
             origin: self.origin_mode.origin(&loops, self.origin),
@@ -490,6 +495,44 @@ fn run_hatch(s: &mut Session, p: &Value) -> Result<Value> {
     }
     make(s, p, false)
 }
+/// MPOLYGON: one filled polygon from closed objects, the inner ones its holes, that draws its
+/// boundary as well as its fill (a hatch flagged as an MPolygon). Not associative: the objects
+/// are taken in (or kept, with `keep`).
+fn run_mpolygon(s: &mut Session, p: &Value) -> Result<Value> {
+    let hs = targets(s, p)?;
+    if hs.is_empty() {
+        return Err(bad("mpolygon", "select closed objects (`handles`)"));
+    }
+    let mut q = json!({
+        "handles": hs.iter().map(|h| h.hex()).collect::<Vec<_>>(),
+        "pattern": str_param(p, "pattern").unwrap_or("SOLID"),
+        "associative": false,
+        "separate": false,
+        "style": "normal",
+    });
+    for k in ["scale", "angle", "patternFile", "patternText"] {
+        if let Some(v) = p.get(k) {
+            q[k] = v.clone();
+        }
+    }
+    let r = run_hatch(s, &q)?;
+    let made: Vec<Handle> = r["handles"].as_array().into_iter().flatten().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect();
+    let Some(&h) = made.first() else { return Err(bad("mpolygon", "the objects make no closed boundary")) };
+    let erase: Vec<Handle> = if bool_or(p, "keep", false) { Vec::new() } else { hs.iter().copied().filter(|o| !super::curves::is_locked(s, *o)).collect() };
+    let d = s.doc_mut()?;
+    d.modify_entity(h, |e| {
+        if let EntityKind::Hatch(x) = &mut e.kind {
+            x.mpolygon = true;
+            x.associative = false;
+            x.loops.iter_mut().for_each(|l| l.sources.clear());
+        }
+    })?;
+    for o in &erase {
+        d.remove_entity(*o);
+    }
+    Ok(json!({ "handle": h.hex() }))
+}
+
 fn run_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     make(s, p, true)
 }

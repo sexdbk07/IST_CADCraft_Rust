@@ -106,6 +106,7 @@ fn sample() -> Drawing {
         &Space::Model,
         c("0"),
         EntityKind::Hatch(Hatch {
+            mpolygon: false,
             pattern: "ANSI31".into(),
             solid: false,
             loops: vec![HatchLoop {
@@ -2953,6 +2954,7 @@ fn gradient_sample() -> (Drawing, Vec<Option<Gradient>>) {
     ];
     for g in &gradients {
         let h = Hatch {
+            mpolygon: false,
             pattern: "SOLID".into(),
             solid: true,
             loops: vec![HatchLoop { vertices: square.clone(), outer: true, boundary_flags: Some(3), sources: Vec::new() }],

@@ -241,6 +241,7 @@ pub(super) fn entity_with_table_budget(
         }
         "MLINE" => EntityKind::MLine(crate::dxf_mline::read_entity(tags)),
         "3DFACE" => EntityKind::Face3d(Face3d { corners: [t.p(10), t.p(11), t.p(12), t.p(13)], hidden_edges: t.i(70).unwrap_or(0) as u8 }),
+        "MPOLYGON" => super::hatch::mpolygon(tags, curves)?,
         "HATCH" => {
             let mut k = hatch(tags, &t, curves)?;
             if let EntityKind::Hatch(h) = &mut k
