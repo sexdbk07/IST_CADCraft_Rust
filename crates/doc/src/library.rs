@@ -234,6 +234,80 @@ pub fn standard_patterns() -> Vec<HatchPattern> {
             },
             16.0,
         ),
+        // Added for the iStCAD build: our own geometry under industry-common names.
+        HatchPattern {
+            name: "BOX",
+            description: "Box steel",
+            lines: vec![
+                // Separate squares 0.125 wide on a 0.25 grid: two horizontal and two vertical
+                // families of dashes, one per side.
+                pl(0.0, (0.0, 0.0), (0.0, 0.25), &[0.125, -0.125]),
+                pl(0.0, (0.0, 0.125), (0.0, 0.25), &[0.125, -0.125]),
+                pl(90.0, (0.0, 0.0), (0.0, 0.25), &[0.125, -0.125]),
+                pl(90.0, (0.125, 0.0), (0.0, 0.25), &[0.125, -0.125]),
+            ],
+        },
+        HatchPattern {
+            name: "ANGLE",
+            description: "Angle steel",
+            // L shapes: a horizontal and a vertical dash from the same corner.
+            lines: vec![pl(0.0, (0.0, 0.0), (0.0, 0.275), &[0.2, -0.075]), pl(90.0, (0.0, 0.0), (0.0, 0.275), &[0.2, -0.075])],
+        },
+        HatchPattern {
+            name: "PLAST",
+            description: "Plastic material",
+            // Bands of three close lines.
+            lines: vec![
+                pl(0.0, (0.0, 0.0), (0.0, 0.25), &[]),
+                pl(0.0, (0.0, 0.03125), (0.0, 0.25), &[]),
+                pl(0.0, (0.0, 0.0625), (0.0, 0.25), &[]),
+            ],
+        },
+        HatchPattern {
+            name: "TRANS",
+            description: "Heat transfer material",
+            // Solid lines with a dashed line between each pair.
+            lines: vec![pl(0.0, (0.0, 0.0), (0.0, 0.25), &[]), pl(0.0, (0.0, 0.125), (0.0, 0.25), &[0.125, -0.125])],
+        },
+        HatchPattern {
+            name: "INSUL",
+            description: "Insulation material",
+            // A solid line, then two dashed lines, repeated.
+            lines: vec![
+                pl(0.0, (0.0, 0.0), (0.0, 0.375), &[]),
+                pl(0.0, (0.0, 0.125), (0.0, 0.375), &[0.125, -0.125]),
+                pl(0.0, (0.0, 0.25), (0.0, 0.375), &[0.125, -0.125]),
+            ],
+        },
+        HatchPattern {
+            name: "CLAY",
+            description: "Clay material",
+            // Three close lines, then a dashed line, repeated.
+            lines: vec![
+                pl(0.0, (0.0, 0.0), (0.0, 0.1875), &[]),
+                pl(0.0, (0.0, 0.03125), (0.0, 0.1875), &[]),
+                pl(0.0, (0.0, 0.0625), (0.0, 0.1875), &[]),
+                pl(0.0, (0.0, 0.125), (0.0, 0.1875), &[0.1875, -0.125]),
+            ],
+        },
+        HatchPattern {
+            name: "AR-B816",
+            description: "8x16 block elevation, running bond",
+            // Blocks 8 high and 16 long (inches), the joints of each course half a block on.
+            lines: vec![pl(0.0, (0.0, 0.0), (0.0, 8.0), &[]), pl(90.0, (0.0, 0.0), (0.0, 16.0), &[8.0, -8.0]), pl(90.0, (8.0, 0.0), (0.0, 16.0), &[-8.0, 8.0])],
+        },
+        HatchPattern {
+            name: "AR-B88",
+            description: "8x8 block elevation, running bond",
+            // Blocks 8 by 8 (inches), each course half a block on.
+            lines: vec![pl(0.0, (0.0, 0.0), (0.0, 8.0), &[]), pl(90.0, (0.0, 0.0), (0.0, 8.0), &[8.0, -8.0]), pl(90.0, (4.0, 0.0), (0.0, 8.0), &[-8.0, 8.0])],
+        },
+        HatchPattern {
+            name: "AR-RROOF",
+            description: "Roof shingle texture",
+            // Long and short strokes with gaps, each row shifted along.
+            lines: vec![pl(0.0, (0.0, 0.0), (5.5, 1.0), &[15.0, -2.0, 5.0, -1.5]), pl(0.0, (1.25, 0.5), (4.0, 1.0), &[9.0, -3.0, 4.0, -2.5])],
+        },
     ]
 }
 
