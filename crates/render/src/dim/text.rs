@@ -47,7 +47,23 @@ pub(super) fn linear_text(meas: f64, d: &Dimension, st: &DimStyle, prefix: &str)
         };
         let af = NumFormat { unit, decimals: st.alt_decimals, zin: st.alt_zero_suppression, round: st.alt_round, frac, ..nf };
         let alt = format_linear(v * st.alt_factor, &af).1;
-        s += &format!(" [{}]", post(&st.alt_post, &alt));
+        let mut alt = post(&st.alt_post, &alt);
+        // Alternate tolerances (DIMALTTD decimals, DIMALTTZ zeros) after the alternate value.
+        if st.tolerance && !st.limits {
+            let tf = NumFormat { decimals: st.alt_tol_decimals, zin: st.alt_tol_zero_suppression, round: 0.0, ..af };
+            let (plus, minus) = (format_linear(st.tol_plus * st.alt_factor, &tf).1, format_linear(st.tol_minus * st.alt_factor, &tf).1);
+            if (st.tol_plus - st.tol_minus).abs() < 1e-12 {
+                alt += &format!("%%p{plus}");
+            } else {
+                let minus = if st.tol_minus < 0.0 { format!("+{}", minus.trim_start_matches('-')) } else { format!("-{minus}") };
+                alt += &format!("{{\\H{};\\S+{plus}^{minus};}}", tol_height_code(st));
+            }
+        }
+        s += &format!(" [{alt}]");
+    }
+    // DIMTXTDIRECTION 1: plain text reads right to left (formatted text is left as it is).
+    if st.text_direction == 1 && !s.contains(['\\', '{', '%']) {
+        s = s.chars().rev().collect();
     }
     inspected(apply_override(&s, d), d)
 }

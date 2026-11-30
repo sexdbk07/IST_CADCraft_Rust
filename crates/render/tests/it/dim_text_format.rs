@@ -134,3 +134,18 @@ fn angular_decimal_separator_keeps_dms_notation() {
     let d = angular(45.5125_f64.to_radians());
     assert_eq!(text(&d, serde_json::json!({"DIMAUNIT": 1, "DIMADEC": 3, "DIMDSEP": ","})), "45°30'45\"");
 }
+
+/// Alternate tolerances follow DIMALTTD and DIMALTTZ, after the alternate value; DIMTXTDIRECTION
+/// 1 reads plain text right to left.
+#[test]
+fn alternate_tolerances_and_text_direction() {
+    let d = linear(10.3);
+    let base = serde_json::json!({"DIMDEC": 2, "DIMTOL": 1, "DIMTP": 0.1, "DIMTM": 0.1, "DIMTDEC": 2, "DIMALT": 1});
+    assert_eq!(text(&d, base.clone()), "10.30±0.10 [261.62±2.54]");
+    let mut tz = base.clone();
+    tz["DIMALTTD"] = 3.into();
+    assert_eq!(text(&d, tz.clone()), "10.30±0.10 [261.62±2.540]");
+    tz["DIMALTTZ"] = 8.into();
+    assert_eq!(text(&d, tz), "10.30±0.10 [261.62±2.54]");
+    assert_eq!(text(&d, serde_json::json!({"DIMDEC": 2, "DIMTXTDIRECTION": 1})), "03.01");
+}

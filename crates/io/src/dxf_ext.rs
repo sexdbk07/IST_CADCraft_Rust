@@ -148,6 +148,11 @@ pub(crate) const DIM_CODES: &[(&str, i32, K)] = &[
     ("textJust", 280, K::Int),
     ("tolZeroSuppression", 284, K::Int),
     ("altZeroSuppression", 285, K::Int),
+    ("altTolDecimals", 274, K::Int),
+    ("altTolZeroSuppression", 286, K::Int),
+    ("userPositionedText", 288, K::Bool),
+    // DIMTXTDIRECTION came with AutoCAD 2012 (the 2010 format).
+    ("textDirection", 294, K::Int),
     ("textStyle", 340, K::TextStyle),
     ("arrowBlock", 342, K::Block),
     ("arrowBlock1", 343, K::Block),
@@ -188,7 +193,7 @@ pub(crate) const DIMPOST: i32 = 3;
 /// a DIMSTYLE group (R2004, and R2007 for DIMTFILL and DIMTFILLCLR); older files get it in a
 /// style's `CADCRAFT` "DIMVARS" xdata (`1070 <code>` then the value, like DSTYLE) instead of a
 /// group an older reader doesn't expect. The reader takes both.
-pub(crate) const NEWER_CODES: &[i32] = &[49, 50, 69, 70, 90, 290, 345, 346, 347];
+pub(crate) const NEWER_CODES: &[i32] = &[49, 50, 69, 70, 90, 290, 294, 345, 346, 347];
 /// The first version with [`NEWER_CODES`] as DIMSTYLE groups, except DIMTFILL and DIMTFILLCLR
 /// (see [`newer_since`]): the others came with AutoCAD 2006, whose files are the 2004 format
 /// (AC1018).
@@ -198,7 +203,11 @@ pub(crate) const NEWER_SINCE: Version = Version::R2004;
 /// DIMTFILL and DIMTFILLCLR (Open Design Specification for .dwg files 5.4.1), else
 /// [`NEWER_SINCE`].
 pub(crate) fn newer_since(code: i32) -> Version {
-    if matches!(code, 69 | 70) { Version::R2007 } else { NEWER_SINCE }
+    match code {
+        69 | 70 => Version::R2007,
+        294 => Version::R2010,
+        _ => NEWER_SINCE,
+    }
 }
 /// Xdata list name of [`NEWER_CODES`] values.
 pub(crate) const DIMVARS_LIST: &str = "DIMVARS";

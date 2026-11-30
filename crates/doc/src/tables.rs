@@ -240,6 +240,14 @@ pub struct DimStyle {
     pub alt_unit: u8,
     /// DIMALTZ zero suppression of alternate units (DIMZIN bits).
     pub alt_zero_suppression: u8,
+    /// DIMALTTD / DIMALTTZ: decimals and zero suppression (DIMZIN bits) of the alternate
+    /// tolerance values.
+    pub alt_tol_decimals: u8,
+    pub alt_tol_zero_suppression: u8,
+    /// DIMUPT: the cursor places the text along the dimension line too while it is drawn.
+    pub user_positioned_text: bool,
+    /// DIMTXTDIRECTION: 0 text reads left to right, 1 right to left.
+    pub text_direction: u8,
     /// DIMAUNIT: 0 decimal degrees, 1 deg/min/sec, 2 grads, 3 radians.
     pub angular_unit: u8,
     /// DIMSE1 / DIMSE2 suppress extension lines.
@@ -338,6 +346,10 @@ pub const DIMVARS: &[(&str, &str)] = &[
     ("DIMALTRND", "altRound"),
     ("DIMALTU", "altUnit"),
     ("DIMALTZ", "altZeroSuppression"),
+    ("DIMALTTD", "altTolDecimals"),
+    ("DIMALTTZ", "altTolZeroSuppression"),
+    ("DIMUPT", "userPositionedText"),
+    ("DIMTXTDIRECTION", "textDirection"),
     ("DIMAUNIT", "angularUnit"),
     ("DIMSE1", "suppressExt1"),
     ("DIMSE2", "suppressExt2"),
@@ -414,6 +426,10 @@ impl Default for DimStyle {
             alt_round: 0.0,
             alt_unit: 2,
             alt_zero_suppression: 0,
+            alt_tol_decimals: 2,
+            alt_tol_zero_suppression: 0,
+            user_positioned_text: false,
+            text_direction: 0,
             angular_unit: 0,
             suppress_ext1: false,
             suppress_ext2: false,

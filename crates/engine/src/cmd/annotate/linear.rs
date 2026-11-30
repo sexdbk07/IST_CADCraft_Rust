@@ -235,7 +235,7 @@ impl Interactive for LinearM {
             }
             (_, Input::Point(at)) => {
                 let Some((a, b, kind)) = self.placed(s, at) else { return Ok(Step::Continue) };
-                let k = self.text.apply(dim(s, kind, at, a, b, Vec2::ZERO, ""));
+                let k = upt(s, self.text.apply(dim(s, kind, at, a, b, Vec2::ZERO, "")), at);
                 add_dim(s, k)?;
                 if let Some(EntityKind::Dimension(d)) = s.last_dim.and_then(|h| s.doc().ok()?.entity(h).map(|e| e.kind.clone())) {
                     let st = s.doc()?.dim_style(&d.style).cloned().unwrap_or_default();
@@ -379,4 +379,12 @@ impl Interactive for ChainM {
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         last_linear(s).map(|d| vec![chained(s, &d, c, self.baseline)]).unwrap_or_default()
     }
+}
+
+/// DIMUPT: with user-positioned text the picked point places the text along the dimension line
+/// too, not only the line.
+fn upt(s: &Session, k: EntityKind, at: Vec2) -> EntityKind {
+    let EntityKind::Dimension(d) = &k else { return k };
+    let on = s.doc().ok().and_then(|doc| doc.dim_style(&d.style).map(|st| st.with_overrides(&d.overrides).user_positioned_text)).unwrap_or(false);
+    if on { super::common::text_at(k, at) } else { k }
 }
