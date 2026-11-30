@@ -769,11 +769,30 @@ fn offset_elliptical_arc_follows_picked_side() {
         let mut s = Session::new();
         let e = h(&s.execute("ellipse", &json!({"center": [0, 0], "major": [10, 0], "ratio": 0.5, "start": 0, "end": 90})).unwrap());
         s.execute("offset", &json!({"handle": e, "distance": 1, "side": side})).unwrap();
-        let p = poly(&last(&s));
-        p.vertices.iter().map(|v| v.p.x).fold(f64::MIN, f64::max)
+        // The copy is a spline, as AutoCAD offsets an ellipse.
+        let EntityKind::Spline(sp) = last(&s) else { panic!("not a spline") };
+        sp.tessellate(1e-4).iter().map(|p| p.x).fold(f64::MIN, f64::max)
     };
     let centre = max_x(json!([0, 0]));
     assert!((centre - 9.0).abs() < 0.05, "centre side went outward: max x = {centre}");
     let outer = max_x(json!([20, 20]));
     assert!((outer - 11.0).abs() < 0.05, "outer side went inward: max x = {outer}");
+}
+
+/// An offset wider than a notch in a polyline doesn't fold into a loop: the loop is cut out at
+/// the crossing, leaving the straight run AutoCAD makes; a polyline that crosses itself keeps
+/// its crossing.
+#[test]
+fn offset_polyline_cuts_out_folded_loops() {
+    let mut s = Session::new();
+    let pl = pline(&mut s, json!([[0, 0], [10, 0], [10, -1], [11, -1], [11, 0], [20, 0]]), false);
+    s.execute("offset", &json!({"handle": pl, "distance": 2, "side": [5, 5]})).unwrap();
+    let p = poly(&last(&s));
+    let pts: Vec<Vec2> = p.vertices.iter().map(|v| v.p).collect();
+    assert_eq!(pts.len(), 2, "{pts:?}");
+    assert!(near(pts[0], 0.0, 2.0) && near(pts[1], 20.0, 2.0), "{pts:?}");
+    // A figure-eight keeps its own crossing.
+    let eight = pline(&mut s, json!([[0, 0], [10, 10], [10, 0], [0, 10]]), false);
+    s.execute("offset", &json!({"handle": eight, "distance": 0.5, "side": [-5, 0]})).unwrap();
+    assert_eq!(poly(&last(&s)).vertices.len(), 4, "the source's own crossing stays");
 }

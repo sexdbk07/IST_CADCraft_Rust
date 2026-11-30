@@ -74,6 +74,7 @@ pub(crate) fn offset_kind(k: &EntityKind, dist: f64, side: Vec2) -> Option<Entit
             let left = t.cross(side - c) > 0.0;
             let d = if left { dist } else { -dist };
             offset_polyline(&pl, d).map(|vs| {
+                let vs = remove_loops(vs, p.closed, &pl, d.abs());
                 let mut k = lwpoly(vs, p.closed);
                 if let EntityKind::LwPolyline(n) = &mut k {
                     n.const_width = p.const_width;
@@ -204,6 +205,56 @@ pub(crate) fn offset_polyline(pl: &Polyline, d: f64) -> Option<Vec<PolyVertex>> 
         verts.push(PolyVertex::new(segs.last()?.end()));
     }
     Some(verts)
+}
+
+/// Cut out the loops an offset folds into where it is wider than a notch or step of the source
+/// (a straight-sided offset only): where two segments that don't touch cross, the vertices
+/// between go when they lie closer to the source than the offset distance, the crossing taking
+/// their place, as AutoCAD trims them. Loops that belong to the source (it crosses itself)
+/// stay.
+pub(crate) fn remove_loops(mut verts: Vec<PolyVertex>, closed: bool, source: &Polyline, dist: f64) -> Vec<PolyVertex> {
+    if verts.iter().any(|v| v.bulge != 0.0) || verts.len() > 1500 || !(dist > 0.0) {
+        return verts;
+    }
+    let too_close = |p: Vec2| source.closest(p).is_some_and(|c| c.dist(p) < dist * (1.0 - 1e-6));
+    for _ in 0..verts.len() {
+        let n = verts.len();
+        let segs = if closed { n } else { n.saturating_sub(1) };
+        let seg = |i: usize| (verts[i % n].p, verts[(i + 1) % n].p);
+        let mut cut = None;
+        'search: for i in 0..segs {
+            for j in i + 2..segs {
+                if closed && i == 0 && j == segs - 1 {
+                    continue;
+                }
+                let ((a, b), (c, e)) = (seg(i), seg(j));
+                let Some((x, t, u)) = cadcraft_geom::line_line_infinite(a, b, c, e) else { continue };
+                if !((-1e-9..=1.0 + 1e-9).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&u)) {
+                    continue;
+                }
+                // The loop runs over vertices i+1 ..= j: a stray one is closer to the source than
+                // the offset.
+                if (i + 1..=j).any(|k| too_close(verts[k].p)) {
+                    cut = Some((i, j, x));
+                    break 'search;
+                }
+            }
+        }
+        let Some((i, j, x)) = cut else { break };
+        verts.splice(i + 1..=j, [PolyVertex::new(x)]);
+    }
+    // Repeated points and straight runs left by the cuts.
+    verts.dedup_by(|b, a| a.p.near(b.p, 1e-9));
+    let mut k = 1;
+    while k + 1 < verts.len() {
+        let (a, b, c) = (verts[k - 1].p, verts[k].p, verts[k + 1].p);
+        if (b - a).cross(c - b).abs() <= 1e-9 * (c - a).len().max(1.0) && (b - a).dot(c - b) > 0.0 {
+            verts.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+    verts
 }
 
 fn join_point(a: &Segment, b: &Segment) -> Option<Vec2> {
