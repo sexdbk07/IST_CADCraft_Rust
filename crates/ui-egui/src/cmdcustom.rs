@@ -2,8 +2,7 @@
 //! reach, in the iStCAD manner.
 //!
 //! - **Shortcuts**: every command with its built-in shortcuts (read-only) and the user's own,
-//!   typed straight into the row, several separated by commas. Vietnamese words keep their
-//!   accents ("tròn, vẽ tròn"). Save checks them all first: a shortcut that is another command's,
+//!   typed straight into the row, several separated by commas. Save checks them all first: a shortcut that is another command's,
 //!   or given to two commands, is refused with the reason, and nothing changes.
 //! - **Custom commands**: a name of the user's own that runs a line of commands, as typed at the
 //!   command line (`ZE` → `zoom;e`), with a description; each can be tried from the list.
@@ -34,7 +33,7 @@ pub enum Tab {
 pub struct CustomizeState {
     pub tab: Tab,
     pub filter: String,
-    /// Command id → the user's shortcuts as typed ("tr, tròn").
+    /// Command id → the user's shortcuts as typed ("vt, cir2").
     pub edits: BTreeMap<String, String>,
     /// The user's shortcuts when the dialog opened or last saved (lower-case alias → command id).
     pub applied: BTreeMap<String, String>,
@@ -319,7 +318,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 
 fn shortcuts_tab(ui: &mut egui::Ui, st: &mut CustomizeState, t: Tokens) {
     ui.label(crate::tl!(
-        "Type your own shortcuts next to a command, several separated by commas. Vietnamese words keep their accents (tròn, vẽ tròn). Built-in shortcuts always work too."
+        "Type your own shortcuts next to a command, several separated by commas. Built-in shortcuts always work too."
     ));
     ui.horizontal(|ui| {
         let l = ui.label(crate::tl!("Search"));
@@ -446,10 +445,10 @@ mod tests {
     }
 
     #[test]
-    fn customize_plan_takes_vietnamese_shortcuts_and_refuses_clashes() {
-        let p = plan(&edits(&[("circle", "vt, Tròn"), ("line", "  ")])).unwrap();
+    fn customize_plan_takes_shortcuts_and_refuses_clashes() {
+        let p = plan(&edits(&[("circle", "vt, cir2"), ("line", "  ")])).unwrap();
         assert_eq!(p.get("vt").map(String::as_str), Some("circle"));
-        assert!(p.values().filter(|c| *c == "circle").count() == 2, "the Vietnamese word is kept: {p:?}");
+        assert!(p.values().filter(|c| *c == "circle").count() == 2, "both kept: {p:?}");
         // C is CIRCLE's own built-in shortcut: kept out, not refused.
         assert!(plan(&edits(&[("circle", "c")])).unwrap().is_empty());
         // L is LINE's: refused for another command, naming both.
@@ -481,14 +480,14 @@ mod tests {
 
         // A custom command from the form, run from the command line.
         let st = app.customize.as_mut().unwrap();
-        st.name = "Vẽtròn5".into();
+        st.name = "Circle5".into();
         st.run = "circle 0,0 5".into();
         add_custom(&mut app);
         assert!(app.customize.as_ref().unwrap().error.is_none(), "{:?}", app.customize.as_ref().unwrap().error);
-        app.cmdline("VẼTRÒN5");
+        app.cmdline("CIRCLE5");
         let circles = app.session.doc().unwrap().model.iter().filter(|e| matches!(e.kind, cadcraft_engine::doc::EntityKind::Circle(_))).count();
         assert_eq!(circles, 1, "{:?}", app.session.log);
-        remove_custom(&mut app, "vẽtròn5");
-        assert!(cadcraft_engine::cmd::custom::custom("Vẽtròn5").is_none());
+        remove_custom(&mut app, "circle5");
+        assert!(cadcraft_engine::cmd::custom::custom("Circle5").is_none());
     }
 }

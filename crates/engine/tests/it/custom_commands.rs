@@ -1,5 +1,5 @@
 //! Commands made friendlier: custom commands (a name of the user's own that types a line of
-//! commands) and Vietnamese at the command line (command words, accents typed by an input method).
+//! commands), and English names a Vietnamese input method changed still run.
 
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::EntityKind;
@@ -29,17 +29,16 @@ fn custom_commands_type_their_line() {
 }
 
 #[test]
-fn vietnamese_command_words_and_accents_start_commands() {
+fn vietnamese_input_method_slips_still_start_english_commands() {
     let mut s = Session::new();
-    // A Vietnamese command word, with or without its accents.
-    s.cmdline("tròn 0,0 2").unwrap();
+    // CIRCLE typed with Telex on comes out as "cỉcle": it still draws the circle.
+    s.cmdline("cỉcle 0,0 2").unwrap();
     assert_eq!(count(&s, |k| matches!(k, EntityKind::Circle(_))), 1, "{:?}", s.log);
-    s.cmdline("tron 10,0 2").unwrap();
-    assert_eq!(count(&s, |k| matches!(k, EntityKind::Circle(_))), 2);
-    // A command name typed with the Vietnamese input method still on.
+    // Accents alone dropped: "lĩne" is LINE.
     s.cmdline("lĩne").unwrap();
     assert!(s.prompt_text().to_lowercase().contains("first point"), "{}", s.prompt_text());
     s.cancel();
-    // A word that means nothing stays unknown.
-    assert!(s.cmdline("khongcolenhnay").is_err());
+    // Commands stay English: Vietnamese words are not commands.
+    assert!(s.cmdline("tròn").is_err());
+    assert!(s.cmdline("tron").is_err());
 }

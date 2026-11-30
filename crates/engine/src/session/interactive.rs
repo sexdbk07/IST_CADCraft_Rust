@@ -137,8 +137,8 @@ impl Session {
                 self.start_from(if transparent { "'setvar" } else { "setvar" }, origin)?;
                 return self.input(Input::Text(var));
             }
-            // Typed with a Vietnamese input method on, without accents, or a Vietnamese command
-            // word ("tròn" for CIRCLE): what nothing else knows is read as Vietnamese last.
+            // An English name typed with a Vietnamese input method still on ("cỉcle" for CIRCLE):
+            // what nothing else knows is read back as the keys that made it.
             let runs = |w: &str| find_command(&cmd::resolve_alias(w)).is_some();
             if let Some(id) = cmd::vietnamese::resolve(typed, &runs).filter(|id| runs(id)) {
                 return self.start_from(&format!("{}{id}", if transparent { "'" } else { "" }), origin);

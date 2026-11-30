@@ -1,7 +1,8 @@
-//! Vietnamese at the command line: a command name typed with a Vietnamese input method still on
-//! ("pẻ" is "per" in Telex), typed without its accents, or a Vietnamese command word ("tròn" is
-//! CIRCLE, "xóa" ERASE). Commands, aliases, custom commands and LISP commands always come first;
-//! this only reads a word nothing else knows.
+//! Commands are English. This only catches what a Vietnamese input method does to an English
+//! command name typed while it is still on: Telex turns keys into accents as they are typed
+//! (`circle` comes out as "cỉcle", `explode` as "ẽplode"), so the name nothing knows is read back
+//! as the keys that made it. Commands, aliases, custom commands and LISP commands always come
+//! first; a word without Vietnamese letters is never changed.
 
 use super::find_command;
 
@@ -52,148 +53,85 @@ pub fn strip(word: &str) -> String {
         .collect()
 }
 
-/// The keys Telex turns into `word`: "pẻ" → "per", "đường" → "dduwowngf" (the tone key at the
-/// word's end, where it is usually typed).
-pub fn telex(word: &str) -> String {
-    let mut out = String::new();
-    let mut tones = String::new();
-    for c in word.chars() {
+/// Most spellings tried for one word.
+const MAX_CANDIDATES: usize = 64;
+
+/// The key sequences Telex could have turned into `word`, lower case: each vowel mark as its keys
+/// (â → aa, ă/ơ/ư → aw/ow/uw, đ → dd) and each tone key (s f r x j) typed anywhere from just after
+/// its vowel to the end of the word ("cỉcle" → "circle", "cicrle", "ciclre", …), then the word
+/// without its accents. Empty for a word without Vietnamese letters.
+pub fn telex_spellings(word: &str) -> Vec<String> {
+    if !has_vietnamese(word) {
+        return Vec::new();
+    }
+    // The letters with their marks spelled out, and where each tone key could go.
+    let mut base: Vec<char> = Vec::new();
+    let mut tones: Vec<(usize, char)> = Vec::new();
+    for c in word.to_lowercase().chars() {
         match c {
-            'đ' => out.push_str("dd"),
-            'Đ' => out.push_str("DD"),
+            'đ' => base.extend(['d', 'd']),
             c => match vowel(c) {
                 Some((b, m, t)) => {
-                    out.push(b);
+                    base.push(b);
                     match m {
-                        '^' => out.push(b),
-                        '(' | '+' => out.push(if b.is_uppercase() { 'W' } else { 'w' }),
+                        '^' => base.push(b),
+                        '(' | '+' => base.push('w'),
                         _ => {}
                     }
                     if t != ' ' {
-                        tones.push(t);
+                        tones.push((base.len(), t));
                     }
                 }
-                None => out.push(c),
+                None => base.push(c),
             },
         }
     }
-    out.push_str(&tones);
+    let mut out: Vec<String> = Vec::new();
+    match tones.as_slice() {
+        [] => out.push(base.iter().collect()),
+        // One tone (the usual case): its key at every place from its vowel to the end.
+        [(from, t)] => {
+            for at in *from..=base.len() {
+                let mut v = base.clone();
+                v.insert(at, *t);
+                out.push(v.into_iter().collect());
+            }
+        }
+        // Several: each key right after its vowel, and all at the end.
+        many => {
+            let mut v = base.clone();
+            for (k, (at, t)) in many.iter().enumerate() {
+                v.insert(at + k, *t);
+            }
+            out.push(v.into_iter().collect());
+            let mut end: String = base.iter().collect();
+            end.extend(many.iter().map(|(_, t)| *t));
+            out.push(end);
+        }
+    }
+    out.push(strip(&word.to_lowercase()));
+    out.dedup();
+    out.truncate(MAX_CANDIDATES);
     out
 }
 
-/// Vietnamese command words (written without accents, no spaces) and the commands they name.
-pub const WORDS: &[(&str, &str)] = &[
-    ("duong", "line"),
-    ("duongthang", "line"),
-    ("doanthang", "line"),
-    ("datuyen", "pline"),
-    ("duongdagiac", "pline"),
-    ("tron", "circle"),
-    ("hinhtron", "circle"),
-    ("duongtron", "circle"),
-    ("cung", "arc"),
-    ("cungtron", "arc"),
-    ("chunhat", "rectang"),
-    ("hinhchunhat", "rectang"),
-    ("xoa", "erase"),
-    ("dichchuyen", "move"),
-    ("dichuyen", "move"),
-    ("doi", "move"),
-    ("saochep", "copy"),
-    ("nhanban", "copy"),
-    ("xoay", "rotate"),
-    ("tile", "scale"),
-    ("guong", "mirror"),
-    ("doixung", "mirror"),
-    ("cat", "trim"),
-    ("catbo", "trim"),
-    ("keodai", "extend"),
-    ("noidai", "extend"),
-    ("nodai", "extend"),
-    ("songsong", "offset"),
-    ("lech", "offset"),
-    ("bogoc", "fillet"),
-    ("vatgoc", "chamfer"),
-    ("lop", "layer"),
-    ("chu", "text"),
-    ("vanban", "text"),
-    ("chunhieudong", "mtext"),
-    ("khoangcach", "dist"),
-    ("thuoctinh", "properties"),
-    ("hoantac", "undo"),
-    ("lamlai", "redo"),
-    ("luu", "qsave"),
-    ("phongto", "zoom"),
-    ("thunho", "zoom"),
-    ("thuphong", "zoom"),
-    ("keo", "pan"),
-    ("tomau", "hatch"),
-    ("gachchan", "hatch"),
-    ("matcat", "hatch"),
-    ("khoi", "block"),
-    ("chenkhoi", "insert"),
-    ("mang", "array"),
-    ("donrac", "overkill"),
-    ("lamsach", "overkill"),
-    ("dagiac", "polygon"),
-    ("canchinh", "align"),
-    ("danhsach", "list"),
-    ("duongcong", "spline"),
-    ("chiadeu", "divide"),
-    ("chiadoan", "measure"),
-    ("locdoituong", "qselect"),
-    ("elip", "ellipse"),
-    ("vanhkhan", "donut"),
-    ("vanhat", "donut"),
-    ("daochieu", "reverse"),
-    ("dan", "pasteclip"),
-    ("kichthuoc", "dim"),
-    ("ghichu", "mleader"),
-    ("phatan", "explode"),
-    ("noi", "join"),
-    ("gian", "stretch"),
-    ("dientich", "area"),
-    ("diem", "point"),
-    ("in", "plot"),
-    ("bang", "table"),
-];
-
-/// The command a Vietnamese command word names, if it is one (accents and case ignored).
-pub fn command_word(word: &str) -> Option<&'static str> {
-    let w = strip(word).to_lowercase();
-    WORDS.iter().find(|(p, c)| *p == w && find_command(c).is_some()).map(|(_, c)| *c)
-}
-
-/// Commands whose Vietnamese command word starts with `prefix` (two letters or more, accents
-/// ignored), for AutoComplete: (word, command).
-pub fn words_starting(prefix: &str) -> Vec<(&'static str, &'static str)> {
-    let p = strip(prefix).to_lowercase();
-    if p.chars().count() < 2 {
-        return Vec::new();
-    }
-    WORDS.iter().filter(|(w, c)| w.starts_with(&p) && find_command(c).is_some()).copied().collect()
-}
-
-/// What `word` stands for when nothing else knows it: a Vietnamese command word, or a command
-/// name typed with Vietnamese accents (as Telex keys, or without the accents). `known` tells
-/// whether a spelling names something that runs (a command, an alias).
+/// The command name an English name typed with a Vietnamese input method on stands for: the
+/// first of its [`telex_spellings`] that `known` says runs. `None` for a word without Vietnamese
+/// letters, which is never changed.
 pub fn resolve(word: &str, known: &dyn Fn(&str) -> bool) -> Option<String> {
-    let accents = has_vietnamese(word);
-    let plain = strip(word).to_lowercase();
-    if !accents && plain.chars().count() < 3 {
-        return None;
-    }
-    if let Some(c) = command_word(word) {
-        return Some(c.to_string());
-    }
-    if accents {
-        for cand in [telex(word).to_lowercase(), plain] {
-            if known(&cand) {
-                return Some(cand);
-            }
-        }
-    }
-    None
+    telex_spellings(word).into_iter().find(|w| known(w))
+}
+
+/// Command names starting with one of the [`telex_spellings`] of `prefix` (for AutoComplete).
+pub fn commands_starting(prefix: &str) -> Vec<&'static str> {
+    let forms = telex_spellings(prefix);
+    let mut out: Vec<&'static str> = super::command_specs()
+        .iter()
+        .filter(|c| !c.id.contains('.') && forms.iter().any(|f| c.id.starts_with(f.as_str()) || c.aliases.iter().any(|a| a.eq_ignore_ascii_case(f))))
+        .map(|c| c.id)
+        .collect();
+    out.sort_by_key(|id| (id.len(), *id));
+    out
 }
 
 /// How many single-letter edits turn `a` into `b` (Levenshtein), capped at `max + 1`.
@@ -220,18 +158,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vietnamese_words_and_telex_reach_commands() {
-        assert_eq!(strip("Đường Tròn"), "Duong Tron");
-        assert_eq!(telex("pẻ"), "per");
-        assert_eq!(telex("đường"), "dduwowngf");
-        assert_eq!(command_word("tròn"), Some("circle"));
-        assert_eq!(command_word("XÓA"), Some("erase"));
+    fn vietnamese_input_method_slips_are_read_as_their_keys() {
         let known = |w: &str| find_command(w).is_some();
-        assert_eq!(resolve("dịch chuyển".replace(' ', "").as_str(), &known).as_deref(), Some("move"));
-        // A command name typed with the Vietnamese input method on: "pẻf" is PERF's keys.
-        assert_eq!(resolve("lĩne", &known).as_deref(), Some("line"), "accents dropped");
-        assert_eq!(resolve("ab", &known), None, "short plain words are left alone");
-        assert!(words_starting("tro").iter().any(|(_, c)| *c == "circle"));
+        // English names typed with Telex still on.
+        assert_eq!(resolve("cỉcle", &known).as_deref(), Some("circle"));
+        assert_eq!(resolve("ẽplode", &known).as_deref(), Some("explode"));
+        assert_eq!(resolve("lĩne", &known).as_deref(), Some("line"), "or just the accents dropped");
+        assert_eq!(resolve("đimlinear", &known).as_deref(), Some("dimlinear"), "dd typed for d");
+        // Vietnamese words are not commands, and plain words are never changed.
+        assert_eq!(resolve("tròn", &known), None);
+        assert_eq!(resolve("tron", &known), None);
+        assert!(telex_spellings("circle").is_empty());
+        assert!(commands_starting("cỉc").contains(&"circle"));
+        assert_eq!(strip("Đường Tròn"), "Duong Tron");
         assert_eq!(edit_distance("cirle", "circle", 2), 1);
         assert!(edit_distance("zzzz", "circle", 2) > 2);
     }

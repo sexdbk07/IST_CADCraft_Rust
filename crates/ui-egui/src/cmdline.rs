@@ -208,10 +208,10 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
     out
 }
 
-/// What the user made and what Vietnamese typing means, then near misses: custom commands and
-/// user aliases starting with what is typed (accents and case ignored), Vietnamese command words
-/// ("tro" → CIRCLE), a command name typed with Vietnamese accents, and, from three letters, names
-/// one or two typing mistakes away ("cirle" → CIRCLE).
+/// What the user made, slips of a Vietnamese input method, then near misses: custom commands and
+/// user aliases starting with what is typed (accents and case ignored), English names typed with
+/// Telex still on ("cỉc" → CIRCLE), and, from three letters, names one or two typing mistakes
+/// away ("cirle" → CIRCLE).
 fn more_suggestions(prefix: &str, out: &mut Vec<Suggestion>, seen: &mut HashSet<&'static str>) {
     use cadcraft_engine::cmd::{custom, find_command, resolve_alias, vietnamese};
     let typed = prefix.to_lowercase();
@@ -246,8 +246,8 @@ fn more_suggestions(prefix: &str, out: &mut Vec<Suggestion>, seen: &mut HashSet<
     if let Some(id) = vietnamese::resolve(prefix, &known) {
         push(out, seen, prefix, &resolve_alias(&id), None);
     }
-    for (word, id) in vietnamese::words_starting(prefix) {
-        push(out, seen, word, id, None);
+    for id in vietnamese::commands_starting(prefix) {
+        push(out, seen, id, id, None);
     }
     // Near misses, closest first.
     let n = plain.chars().count();

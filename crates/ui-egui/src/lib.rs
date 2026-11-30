@@ -718,9 +718,9 @@ impl CadApp {
             } else {
                 name
             };
-            // Typed alone, a custom command of one word and a Vietnamese command word route as the
-            // command they stand for (a custom HATCH or "tô màu" opens the Hatch dialog); anything
-            // longer goes to the engine, which types the custom command's line.
+            // Typed alone, a custom command of one word, and an English name a Vietnamese input
+            // method changed ("hấtch" for HATCH), route as the command they stand for (the Hatch
+            // dialog opens); anything longer goes to the engine, which types the custom line.
             let known = |w: &str| cadcraft_engine::cmd::find_command(&cadcraft_engine::cmd::resolve_alias(w)).is_some();
             let name = if alone && !known(&name) && !self.session.greek_word_is_a_command(first) {
                 match cadcraft_engine::cmd::custom::expansion(first) {
