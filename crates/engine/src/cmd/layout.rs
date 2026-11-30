@@ -31,6 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("layout.delete", "Delete Layout", run_delete).params("{name}"),
         CommandSpec::new("layout.rename", "Rename Layout", run_rename).params("{from?: current layout, to}"),
         CommandSpec::new("layout.copy", "Copy Layout", run_copy).params("{from, to?}"),
+        CommandSpec::new("layout.move", "Move Layout", run_move).params("{name, before?: layout (default: to the end)} → {order: [names]}"),
         CommandSpec::new("layout.list", "List Layouts", run_list).params("→ [{name, tabOrder, page, viewports}]").noundo(),
         CommandSpec::new("layout.saveas", "Save Layout as Template", saveas::run_saveas)
             .params("{name?: layout (default: the current layout, else the first tab), path: .dwt (or .dwg, .dxf; no extension adds .dwt)} → {name, path, bytes, notSaved?}")
@@ -294,6 +295,32 @@ fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.touch();
     Ok(json!({ "from": from, "to": to }))
+}
+
+/// Move a layout tab before another (or to the end): the tab orders become 1, 2, … in the new
+/// order (Model stays first).
+fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_param(p, "name").ok_or_else(|| bad("layout.move", "`name` is required"))?;
+    let name = layout_name("layout.move", s.doc()?, name)?;
+    let before = match str_param(p, "before").filter(|b| !b.is_empty()) {
+        Some(b) => Some(layout_name("layout.move", s.doc()?, b)?),
+        None => None,
+    };
+    if before.as_deref() == Some(name.as_str()) {
+        return Err(bad("layout.move", "a layout can't go before itself"));
+    }
+    let d = s.doc_mut()?;
+    let mut order: Vec<(i64, String)> = d.layouts.iter().map(|l| (i64::from(l.tab_order), l.name.clone())).collect();
+    order.sort_by_key(|o| o.0);
+    let mut names: Vec<String> = order.into_iter().map(|o| o.1).filter(|n| *n != name).collect();
+    let at = before.and_then(|b| names.iter().position(|n| *n == b)).unwrap_or(names.len());
+    names.insert(at, name);
+    for l in &mut d.layouts {
+        if let Some(i) = names.iter().position(|n| *n == l.name) {
+            l.tab_order = (i + 1).try_into().unwrap_or(l.tab_order);
+        }
+    }
+    Ok(json!({ "order": names }))
 }
 
 fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {

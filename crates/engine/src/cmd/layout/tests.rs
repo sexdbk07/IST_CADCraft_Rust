@@ -466,3 +466,23 @@ fn plot_path_extension_picks_the_format_like_export() {
     assert!(!dir.join("w.png").exists(), "nothing written when `output` and the path disagree");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// LAYOUT.MOVE puts a tab before another or at the end, renumbering the tab order.
+#[test]
+fn layout_move_reorders_the_tabs() {
+    let mut s = Session::new();
+    let order = |s: &Session| {
+        let mut ls: Vec<(u32, String)> = s.doc().unwrap().layouts.iter().map(|l| (l.tab_order, l.name.clone())).collect();
+        ls.sort();
+        ls.into_iter().map(|l| l.1).collect::<Vec<_>>()
+    };
+    s.execute("layout.new", &json!({ "name": "C" })).unwrap();
+    let start = order(&s);
+    assert!(start.len() >= 2, "{start:?}");
+    let first = start[0].clone();
+    s.execute("layout.move", &json!({ "name": "C", "before": first })).unwrap();
+    assert_eq!(order(&s)[0], "C");
+    s.execute("layout.move", &json!({ "name": "C" })).unwrap();
+    assert_eq!(order(&s).last().map(String::as_str), Some("C"));
+    assert!(s.execute("layout.move", &json!({ "name": "C", "before": "C" })).is_err());
+}

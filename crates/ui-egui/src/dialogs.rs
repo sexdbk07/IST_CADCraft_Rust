@@ -42,6 +42,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "stylesmanager" => crate::plotstyles::dialog(app, ctx, &mut open),
         o if o == "options" || o.starts_with("options:") => crate::options::dialog(app, ctx, o, &mut open),
         o if o.starts_with("textedit:") => crate::textdlg::dialog(app, ctx, o, &mut open),
+        o if o.starts_with("layoutmove:") => layout_move(app, ctx, o.trim_start_matches("layoutmove:"), &mut open),
         other => crate::managers::dialog(app, ctx, other, &mut open),
     }
     // A dialog that closed by opening another (Plot Preview back to Plot) keeps the new one.
@@ -442,5 +443,68 @@ mod tests {
         assert_eq!(super::length_precisions(4), want);
         assert_eq!(super::length_precisions(5), want);
         assert_eq!(super::length_precisions(2).len(), 9);
+    }
+}
+
+/// The Move or Copy dialog of a layout tab: where it goes (before which layout, or to the end)
+/// and whether a copy goes there instead; through `layout.move` and `layout.copy`.
+fn layout_move(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) {
+    let mut ls: Vec<(u32, String)> = app.session.doc().map(|d| d.layouts.iter().map(|l| (l.tab_order, l.name.clone())).collect()).unwrap_or_default();
+    ls.sort();
+    let names: Vec<String> = ls.into_iter().map(|l| l.1).collect();
+    if !names.iter().any(|n| n == name) {
+        *open = false;
+        return;
+    }
+    let id = egui::Id::unique(("layout_move", name));
+    // (before: index into the names, or their count for the end; make a copy)
+    let (mut before, mut copy) = ctx.data(|d| d.get_temp::<(usize, bool)>(id)).unwrap_or((names.len(), false));
+    let (mut ok, mut cancel) = (false, false);
+    egui::Window::new(crate::tl!("Move or Copy")).id(egui::Id::unique("layout_move_window")).open(open).resizable(false).collapsible(false).show(ctx, |ui| {
+        ui.label(format!("{} {name}", crate::tl!("Move selected layout:")));
+        ui.label(crate::tl!("Before layout:"));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(260.0);
+            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                for (i, n) in names.iter().enumerate() {
+                    ui.selectable_value(&mut before, i, n.as_str());
+                }
+                ui.selectable_value(&mut before, names.len(), crate::tl!("(move to end)"));
+            });
+        });
+        ui.checkbox(&mut copy, crate::tl!("Create a copy"));
+        ui.horizontal(|ui| {
+            ok = ui.button(crate::tl!("OK")).clicked();
+            cancel = ui.button(crate::tl!("Cancel")).clicked();
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(id, (before, copy)));
+    if ok {
+        let target = names.get(before).cloned();
+        let moving = if copy {
+            match app.run("layout.copy", json!({ "from": name })) {
+                Ok(v) => v.get("name").and_then(serde_json::Value::as_str).map(str::to_string),
+                Err(e) => {
+                    app.set_status(e);
+                    None
+                }
+            }
+        } else {
+            Some(name.to_string())
+        };
+        if let Some(m) = moving {
+            let mut p = json!({ "name": m });
+            if let Some(t) = target.filter(|t| *t != m) {
+                p["before"] = json!(t);
+            }
+            if let Err(e) = app.run("layout.move", p) {
+                app.set_status(e);
+            }
+        }
+        ctx.data_mut(|d| d.remove::<(usize, bool)>(id));
+        *open = false;
+    } else if cancel {
+        ctx.data_mut(|d| d.remove::<(usize, bool)>(id));
+        *open = false;
     }
 }

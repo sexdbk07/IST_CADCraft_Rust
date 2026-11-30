@@ -105,7 +105,7 @@ pub fn layout_tab_entries(app: &CadApp, name: &str) -> Vec<Vec<Entry>> {
     if find_command("layout").is_some() {
         new.push(layout("template", "From Template..."));
         if !model {
-            new.extend([layout("delete", "Delete Layout"), layout("rename", "Rename Layout"), layout("copy", "Copy Layout")]);
+            new.extend([layout("delete", "Delete Layout"), layout("rename", "Rename Layout"), layout("copy", "Copy Layout"), layout("movecopy", "Move or Copy...")]);
         }
     }
     push(&mut groups, new);
@@ -212,6 +212,7 @@ fn layout_action(app: &mut CadApp, op: &str, name: &str) {
                 let _ = app.run("layout.set", json!({ "name": n }));
             }
         }
+        "movecopy" => app.ui.dialog = Some(format!("layoutmove:{name}")),
         "pagesetup" | "plot" => {
             let _ = app.run("layout.set", json!({ "name": name }));
             activate(app, op);
