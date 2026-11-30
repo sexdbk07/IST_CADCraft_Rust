@@ -85,6 +85,7 @@ pub mod viewcube;
 pub mod vpscale;
 pub mod groupdlg;
 pub mod matchdlg;
+pub mod toldlg;
 pub mod wblock;
 
 pub mod exchange;
@@ -404,6 +405,8 @@ pub struct CadApp {
     pub wblock: wblock::State,
     /// The Object Grouping dialog ([`groupdlg`]).
     pub groupdlg: groupdlg::State,
+    /// The Geometric Tolerance dialog ([`toldlg`]).
+    pub toldlg: toldlg::State,
     /// A file dialog shown with [`Services::start_pick`]: its answer, and what to do with it.
     pending_pick: Option<PendingPick>,
     /// The startup update check and its prompt (desktop; [`updates_ui`]).
@@ -471,6 +474,7 @@ impl CadApp {
             bedit: bedit::State::default(),
             wblock: wblock::State::default(),
             groupdlg: groupdlg::State::default(),
+            toldlg: toldlg::State::default(),
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: updates_ui::Runtime::default(),
             pending_pick: None,
@@ -1100,6 +1104,7 @@ impl CadApp {
         hatchdlg::resume(self);
         wblock::resume(self);
         groupdlg::resume(self);
+        toldlg::resume(self);
         // What follows is frame work, once per layout frame or hidden tick.
         if ctx.current_pass_index() != 0 {
             return;

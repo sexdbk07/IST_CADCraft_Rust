@@ -609,6 +609,12 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             }
             Ok(Value::Null)
         }
+        // Typed or from a menu (no parameters): the Geometric Tolerance dialog; JSON calls make the
+        // frame directly.
+        "tolerance" | "tol" if params.is_null() => {
+            crate::toldlg::open(app);
+            Ok(Value::Null)
+        }
         "dsettings" | "ds" | "se" if params.is_null() => {
             app.ui.dialog = Some("dsettings".into());
             Ok(Value::Null)
