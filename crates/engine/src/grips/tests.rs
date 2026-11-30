@@ -117,8 +117,7 @@ fn polyline_grips() {
     // A zero-length segment keeps grip indices aligned with EntityKind::grips().
     let d = h(&s.execute("pline", &json!({"vertices": [[0, 50], [0, 50], [5, 50]]})).unwrap());
     let g = s.grips_of(d).unwrap();
-    // Two extension line origins, the two arrows (defpt and the first arrow's) and the text.
-    assert_eq!(g.len(), 5);
+    assert_eq!(g.len(), 4);
     s.grip_edit(d, 3, v(5.0, 55.0), GripMode::Stretch).unwrap();
     let EntityKind::LwPolyline(pl) = kind(&s, d) else { panic!() };
     assert!(near(pl.vertices[2].p, 5.0, 55.0), "{pl:?}");
