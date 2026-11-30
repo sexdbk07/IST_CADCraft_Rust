@@ -510,3 +510,177 @@ fn istcad_pline_snaps_to_its_own_segments() {
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
 }
+
+/// The window kept for a timing run: the iStCAD shell on `app`, 1600×900.
+fn harness(app: CadApp) -> Harness<'static, CadApp> {
+    Harness::builder().with_size(vec2(1600.0, 900.0)).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(&ui.ctx().clone());
+            app.ui(ui);
+        },
+        app,
+    )
+}
+
+/// Frame times (ms) of `n` frames, each after `event(i)`'s events: median and slowest.
+fn timed(h: &mut Harness<'_, CadApp>, n: usize, mut event: impl FnMut(usize) -> Vec<egui::Event>) -> (f64, f64) {
+    let mut ms: Vec<f64> = (0..n)
+        .map(|i| {
+            for e in event(i) {
+                h.event(e);
+            }
+            let t = std::time::Instant::now();
+            h.run_steps(1);
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    ms.sort_by(f64::total_cmp);
+    (ms[ms.len() / 2], ms[ms.len() - 1])
+}
+
+fn wheel(at: egui::Pos2, notches: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, notches),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+/// A large drawing: a grid of `n` lines, a circle at every tenth crossing, text and hatches.
+fn big_drawing(app: &mut CadApp, n: usize) {
+    use cadcraft_engine::doc::{Circle, Common, EntityKind, Line, Space};
+    use cadcraft_engine::geom::Vec3;
+    let _ = app.run("new", json!({}));
+    let side = (n / 2).max(1);
+    let d = app.session.doc_mut().expect("a drawing");
+    let c = Common { layer: "0".into(), ..Common::default() };
+    for i in 0..side {
+        let t = i as f64;
+        let _ = d.add(&Space::Model, c.clone(), EntityKind::Line(Line { a: Vec3::new(t, 0.0, 0.0), b: Vec3::new(t, side as f64, 0.0) }));
+        let _ = d.add(&Space::Model, c.clone(), EntityKind::Line(Line { a: Vec3::new(0.0, t, 0.0), b: Vec3::new(side as f64, t, 0.0) }));
+        if i % 10 == 0 {
+            for j in (0..side).step_by(10) {
+                let _ = d.add(&Space::Model, c.clone(), EntityKind::Circle(Circle { center: Vec3::new(t, j as f64, 0.0), radius: 0.4 }));
+            }
+        }
+    }
+    for k in 0..200 {
+        let at = (k * 37 % side) as f64;
+        let _ = app.run("text", json!({ "at": [at, (k * 53 % side) as f64], "height": 0.5, "text": format!("NOTE {k}") }));
+    }
+    for k in 0..40 {
+        let x = (k * 13 % side.saturating_sub(4).max(1)) as f64;
+        let _ = app.run("rectang", json!({ "p1": [x + 0.1, 0.1], "p2": [x + 0.9, 0.9] }));
+        let _ = app.run("hatch", json!({ "points": [[x + 0.5, 0.5]], "pattern": "ANSI31", "scale": 0.05 }));
+    }
+    let _ = app.run("zoom", json!({ "mode": "extents" }));
+}
+
+/// Timing probe for "zoom and moving the pointer feel heavy": frame times of the iStCAD window on
+/// the sample and on a large drawing, for pointer moves, wheel zoom, middle-button pan and a
+/// running LINE (snap and rubber band). Run on demand; it reports, it doesn't judge:
+/// `cargo test --release -p cadcraft-ui-egui --lib -- istcad_perf_probe --ignored --nocapture`.
+#[test]
+#[ignore = "timing report, run on demand"]
+fn istcad_perf_probe() {
+    for (name, size) in [("sample", 0usize), ("20k lines", 20_000), ("100k lines", 100_000)] {
+        let mut app = istcad_app();
+        let t = std::time::Instant::now();
+        if size > 0 {
+            big_drawing(&mut app, size);
+        }
+        let count = app.session.doc().map(|d| d.model.len()).unwrap_or(0);
+        let made = t.elapsed().as_secs_f64();
+        let mut h = harness(app);
+        let t = std::time::Instant::now();
+        h.run_steps(1);
+        let first = t.elapsed().as_secs_f64() * 1000.0;
+        h.run_steps(3);
+        let idle = timed(&mut h, 20, |_| Vec::new());
+        let path = |i: usize| pos2(300.0 + (i % 50) as f32 * 18.0, 250.0 + (i % 17) as f32 * 20.0);
+        let moves = timed(&mut h, 60, |i| vec![egui::Event::PointerMoved(path(i))]);
+        let zoom_in = timed(&mut h, 15, |_| wheel(pos2(800.0, 450.0), 1.0));
+        let zoom_out = timed(&mut h, 15, |_| wheel(pos2(800.0, 450.0), -1.0));
+        let at = pos2(800.0, 450.0);
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Middle, pressed: true, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+        let pan = timed(&mut h, 40, |i| vec![egui::Event::PointerMoved(at + vec2(i as f32 * 6.0, i as f32 * 3.0))]);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Middle, pressed: false, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+        h.state_mut().start("line");
+        h.run_steps(1);
+        click(&mut h, pos2(500.0, 400.0));
+        let line = timed(&mut h, 60, |i| vec![egui::Event::PointerMoved(path(i))]);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(1);
+        println!(
+            "PERF {name}: {count} objects (made in {made:.1}s); first frame {first:.1} ms; median/slowest ms: idle {:.1}/{:.1}, pointer move {:.1}/{:.1}, wheel zoom in {:.1}/{:.1}, out {:.1}/{:.1}, middle pan {:.1}/{:.1}, LINE rubber band {:.1}/{:.1}",
+            idle.0, idle.1, moves.0, moves.1, zoom_in.0, zoom_in.1, zoom_out.0, zoom_out.1, pan.0, pan.1, line.0, line.1
+        );
+    }
+}
+
+/// The features added for the remaining parity work, drawn for a look: Customize Commands, a
+/// QLEADER with a frame, a multileader with landings on both sides, an MPolygon, a table whose
+/// text wraps, and a path array.
+#[test]
+fn istcad_feature_shots() {
+    let shots = std::env::var_os("CRAFT_UI_SUITE_SHOTS").map(std::path::PathBuf::from);
+    let mut app = istcad_app();
+    let _ = app.run("new", json!({}));
+    app.run("qleader", json!({ "points": [[0, 0], [6, 4]], "annotation": "tolerance", "tolerance": { "symbol": "flatness", "tol1": "0.05" } })).unwrap();
+    let r = app.run("mleader", json!({ "points": [[20, 0], [24, 4]], "text": "BOTH SIDES" })).unwrap();
+    if let Some(h) = r["handle"].as_str() {
+        let _ = app.run("mleaderedit", json!({ "handle": h, "points": [[34, 0], [36, 7], [19, 6]] }));
+    }
+    app.run("rectang", json!({ "p1": [0, 10], "p2": [10, 18] })).unwrap();
+    app.run("circle", json!({ "center": [5, 14], "radius": 2 })).unwrap();
+    let hs: Vec<String> = app.session.doc().unwrap().model.iter().rev().take(2).map(|e| e.handle.hex()).collect();
+    app.run("mpolygon", json!({ "handles": hs, "pattern": "ANSI31" })).unwrap();
+    let t = app.run("table", json!({ "at": [14, 18], "rows": 3, "cols": 2, "colWidth": 6, "rowHeight": 1 })).unwrap();
+    if let Some(h) = t["handle"].as_str() {
+        let _ = app.run("table.set", json!({ "handle": h, "row": 1, "col": 0, "text": "a long description that wraps inside its cell" }));
+    }
+    app.run("circle", json!({ "center": [30, 12], "radius": 0.4 })).unwrap();
+    let dot = app.session.doc().unwrap().model.iter().last().map(|e| e.handle.hex()).unwrap();
+    let path = app.run("arc", json!({ "center": [36, 12], "radius": 6, "start": 180, "end": 360 })).unwrap();
+    let ph = path["handle"].as_str().or_else(|| path["handles"][0].as_str()).unwrap().to_string();
+    let _ = app.run("arraypath", json!({ "handles": [dot], "path": ph, "count": 7, "associative": true }));
+    let _ = app.run("zoom", json!({ "mode": "extents" }));
+    let mut b = Harness::builder().with_size(vec2(1600.0, 900.0));
+    if shots.is_some() {
+        b = b.wgpu();
+    }
+    let mut h = b.build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(&ui.ctx().clone());
+            app.ui(ui);
+        },
+        app,
+    );
+    let save = |h: &mut Harness<'_, CadApp>, name: &str| {
+        if let Some(dir) = &shots {
+            std::fs::create_dir_all(dir).unwrap();
+            h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+        }
+    };
+    h.run_steps(6);
+    save(&mut h, "08-new-objects");
+    h.state_mut().cmdline("cui");
+    h.state_mut().customize.as_mut().unwrap().edits.insert("circle".into(), "vt, cir2".into());
+    h.run_steps(4);
+    let shown = painted(&h);
+    assert!(shown.iter().any(|t| t == "Customize Commands") && shown.iter().any(|t| t == "Your shortcuts (editable)"), "{shown:?}");
+    save(&mut h, "09-customize-shortcuts");
+    h.state_mut().customize.as_mut().unwrap().tab = crate::cmdcustom::Tab::Custom;
+    h.state_mut().customize.as_mut().unwrap().name = "ZE".into();
+    h.state_mut().customize.as_mut().unwrap().run = "zoom;e".into();
+    h.run_steps(4);
+    save(&mut h, "10-customize-custom");
+}
