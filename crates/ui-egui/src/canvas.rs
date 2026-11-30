@@ -849,6 +849,8 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                     if grip_clicks && let Some((at, m)) = p.grip_click(pos) {
                         if let Some(g) = crate::dyngrips::at(app, &xf, Some(at)) {
                             crate::dyngrips::click(app, g);
+                        } else if let Some(g) = crate::arraygrips::at(app, &xf, Some(at)) {
+                            crate::arraygrips::click(app, g);
                         } else if let Some((members, c)) = grips::group_grip_at(app, &xf, Some(at)) {
                             grips::click_group_grip(app, members, c);
                         } else if let Some(g) = grip_at(app, &xf, Some(at)) {
@@ -1046,6 +1048,8 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         } else if let Some(g) = crate::dyngrips::at(app, &xf, hover_pos) {
             crate::dyngrips::click(app, g);
+        } else if let Some(g) = crate::arraygrips::at(app, &xf, hover_pos) {
+            crate::arraygrips::click(app, g);
         } else if let Some((members, c)) = grips::group_grip_at(app, &xf, hover_pos) {
             grips::click_group_grip(app, members, c);
         } else if let Some(g) = grip_at(app, &xf, hover_pos) {
@@ -1165,7 +1169,10 @@ fn press_takes(app: &mut CadApp, xf: &Xf, pos: Pos2) -> bool {
     if app.session.prompting() {
         return true;
     }
-    crate::dyngrips::at(app, xf, Some(pos)).is_none() && grip_at(app, xf, Some(pos)).is_none() && grips::group_grip_at(app, xf, Some(pos)).is_none()
+    crate::dyngrips::at(app, xf, Some(pos)).is_none()
+        && crate::arraygrips::at(app, xf, Some(pos)).is_none()
+        && grip_at(app, xf, Some(pos)).is_none()
+        && grips::group_grip_at(app, xf, Some(pos)).is_none()
 }
 
 /// Act on a press at `pos`: at a prompt the point goes in (snapped as the cursor would be there);
@@ -1368,6 +1375,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
             }
         }
         crate::dyngrips::draw(app, painter, &xf, rect, hover_pos);
+        crate::arraygrips::draw(app, painter, &xf, rect, hover_pos);
     }
     // Rubber band preview of the active command.
     // `xf` is the space being edited: paper space, or model space inside the active viewport.

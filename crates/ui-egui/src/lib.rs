@@ -83,6 +83,7 @@ pub mod theme;
 pub mod updates_ui;
 pub mod viewcube;
 pub mod vpscale;
+pub mod arraygrips;
 pub mod groupdlg;
 pub mod matchdlg;
 pub mod toldlg;

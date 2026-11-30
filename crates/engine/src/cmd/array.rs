@@ -24,6 +24,8 @@ use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, St
 
 mod classic;
 mod edit;
+mod grips;
+pub use grips::{ArrayGrip, ArrayGripKind, array_grip_edit, array_grips};
 
 /// Most preview entities drawn while the array is edited.
 const PREVIEW_LIMIT: usize = 2000;
