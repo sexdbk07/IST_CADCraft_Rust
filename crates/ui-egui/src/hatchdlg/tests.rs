@@ -497,3 +497,24 @@ fn inherit_properties_takes_the_picked_hatchs_fill() {
     assert_eq!(app.hatch_dlg.as_ref().map(|s| s.fill.pattern.as_str()), Some("ANSI37"));
     assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
 }
+
+/// Preview makes the hatch with the dialog hidden; Back takes it out again and brings the
+/// dialog back as it was, Accept keeps it.
+#[test]
+fn preview_then_back_or_accept() {
+    let (mut app, _) = app_with_rect();
+    let hatches = |app: &CadApp| app.session.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Hatch(_))).count();
+    open_create(&mut app, false);
+    app.hatch_dlg.as_mut().unwrap().points.push([5.0, 5.0]);
+    preview(&mut app);
+    assert_eq!(hatches(&app), 1, "{:?}", app.hatch_dlg.as_ref().and_then(|s| s.error.clone()));
+    assert_eq!(app.ui.dialog, None, "the dialog hides while previewing");
+    end_preview(&mut app, false);
+    assert_eq!(hatches(&app), 0, "Back takes the hatch out");
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+    assert_eq!(app.hatch_dlg.as_ref().map(|s| s.points.clone()), Some(vec![[5.0, 5.0]]), "the dialog as it was");
+    preview(&mut app);
+    end_preview(&mut app, true);
+    assert_eq!(hatches(&app), 1, "Accept keeps it");
+    assert!(app.hatch_dlg.is_none());
+}

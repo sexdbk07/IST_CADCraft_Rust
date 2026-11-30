@@ -14,6 +14,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     crate::line_editor::show(app, ctx);
     crate::quick::quick_properties(app, ctx);
     crate::matchdlg::show(app, ctx);
+    crate::hatchdlg::preview_bar(app, ctx);
     let Some(d) = app.ui.dialog.clone() else { return };
     let mut open = true;
     match d.as_str() {

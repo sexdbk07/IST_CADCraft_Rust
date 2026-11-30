@@ -63,6 +63,9 @@ pub struct HatchDlgState {
     pub picking: Option<PickMode>,
     /// That pick is Inherit Properties: the hatch picked gives its fill, nothing else changes.
     pub inherit: bool,
+    /// Preview: the hatch is in the drawing with the dialog hidden, until Back (undone, the
+    /// dialog returns) or Accept.
+    pub previewing: bool,
     /// The last command error, shown in the dialog.
     pub error: Option<String>,
     /// The drawing the dialog belongs to (`DocState::uid`).
@@ -108,6 +111,7 @@ pub fn create_state(d: &Drawing, uid: u64, gradient: bool) -> HatchDlgState {
         remove_loops: Vec::new(),
         picking: None,
         inherit: false,
+        previewing: false,
         error: None,
         uid,
         space: Space::Model,
@@ -401,12 +405,80 @@ pub fn ok(app: &mut CadApp) -> bool {
     }
 }
 
+/// Preview: make the hatch and hide the dialog; [`preview_bar`] then keeps it or takes it back.
+pub fn preview(app: &mut CadApp) {
+    let Some(Some((cmd, p))) = app.hatch_dlg.as_ref().map(ok_call) else { return };
+    match app.run(cmd, p) {
+        Ok(_) => {
+            if let Some(st) = app.hatch_dlg.as_mut() {
+                st.previewing = true;
+                st.error = None;
+            }
+            app.ui.dialog = None;
+        }
+        Err(e) => {
+            if let Some(st) = app.hatch_dlg.as_mut() {
+                st.error = Some(e);
+            }
+        }
+    }
+}
+
+/// End a preview: `accept` keeps the hatch and closes the dialog; else it is undone and the
+/// dialog comes back as it was.
+pub fn end_preview(app: &mut CadApp, accept: bool) {
+    if !app.hatch_dlg.as_ref().is_some_and(|s| s.previewing) {
+        return;
+    }
+    if accept {
+        app.hatch_dlg = None;
+        return;
+    }
+    if let Err(e) = app.run("u", json!({})) {
+        app.set_status(e);
+    }
+    if let Some(st) = app.hatch_dlg.as_mut() {
+        st.previewing = false;
+    }
+    app.ui.dialog = Some("hatch".into());
+}
+
+/// Each frame during a preview: a bar over the drawing to go back to the dialog (or Esc) or
+/// keep the hatch.
+pub fn preview_bar(app: &mut CadApp, ctx: &egui::Context) {
+    if !app.hatch_dlg.as_ref().is_some_and(|s| s.previewing) {
+        return;
+    }
+    let t = Tokens::get();
+    let mut choice = None;
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        choice = Some(false);
+    }
+    egui::Area::new(egui::Id::unique("hatch_preview_bar")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 90.0)).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(crate::tl!("Hatch preview")).strong().color(t.text));
+                if ui.button(crate::tl!("Back to dialog")).on_hover_text(crate::tl!("Esc: take the hatch back and change it")).clicked() {
+                    choice = Some(false);
+                }
+                if ui.button(crate::tl!("Accept")).clicked() {
+                    choice = Some(true);
+                }
+            });
+        });
+    });
+    if let Some(accept) = choice {
+        end_preview(app, accept);
+    }
+}
+
 enum Action {
     None,
     Ok,
     Cancel,
     Pick(PickMode),
     Inherit,
+    Preview,
 }
 
 fn shape_label(name: &str) -> &'static str {
@@ -474,6 +546,9 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             if ui.button(crate::tl!("Cancel")).clicked() {
                 action = Action::Cancel;
             }
+            if ui.add_enabled(ready, egui::Button::new(crate::tl!("Preview"))).on_hover_text(crate::tl!("Show the hatch in the drawing before keeping it")).clicked() {
+                action = Action::Preview;
+            }
         });
     });
     app.hatch_dlg = Some(st);
@@ -488,6 +563,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             *open = false;
         }
         Action::Pick(mode) => start_pick(app, mode),
+        Action::Preview => preview(app),
         Action::Inherit => {
             if let Some(st) = app.hatch_dlg.as_mut() {
                 st.inherit = true;
