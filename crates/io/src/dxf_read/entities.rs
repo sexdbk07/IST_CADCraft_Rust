@@ -507,6 +507,9 @@ pub(super) fn entity_extras(kind: &str, tags: &[Tag], h: Handle, k: &mut EntityK
                 dm.p15 = center;
             }
             dm.marks = crate::dxf_ext::read_marks(tags);
+            // Groups 74 and 75: the first and second arrowheads flipped.
+            let t = T(tags);
+            dm.marks.flip_arrows = [t.i(74) == Some(1), t.i(75) == Some(1)];
             // Group 52: the extension lines' angle relative to the dimension line (DIMEDIT Oblique).
             let base = match dm.kind {
                 DimKind::Linear { rotation } => Some(rotation),

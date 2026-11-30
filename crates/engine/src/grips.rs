@@ -191,9 +191,16 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
                         d.user_text_pos = false;
                     }
                 }
-                _ => {
+                3 => {
                     set_xy(&mut d.text_mid, to);
                     d.user_text_pos = true;
+                }
+                // The first arrow: the dimension line moves through the point, as from defpt.
+                _ => {
+                    let (u, f1) = (d.line_dir()?, d.first_arrow_point()?);
+                    let n = u.perp();
+                    let q = d.defpt.xy() + n * (to - f1).dot(n);
+                    set_xy(&mut d.defpt, q);
                 }
             }
             d.block = None;
@@ -367,6 +374,8 @@ pub enum GripAction {
     HatchAngle,
     /// Hatch: the pattern's scale (a typed factor, or the distance to a point).
     HatchScale,
+    /// Dimension arrow: turn that arrowhead the other way.
+    FlipArrow,
 }
 
 impl GripAction {
@@ -386,6 +395,7 @@ impl GripAction {
             GripAction::HatchOrigin => "Origin point",
             GripAction::HatchAngle => "hatch Angle",
             GripAction::HatchScale => "hatch Scale",
+            GripAction::FlipArrow => "Flip arrow",
         }
     }
     /// The grip menu label.
@@ -404,6 +414,7 @@ impl GripAction {
             GripAction::HatchOrigin => "Origin Point",
             GripAction::HatchAngle => "Hatch Angle",
             GripAction::HatchScale => "Hatch Scale",
+            GripAction::FlipArrow => "Flip Arrow",
         }
     }
     /// The mode name on the command line ("** ADD VERTEX **").
@@ -422,11 +433,12 @@ impl GripAction {
             GripAction::HatchOrigin => "** HATCH ORIGIN **",
             GripAction::HatchAngle => "** HATCH ANGLE **",
             GripAction::HatchScale => "** HATCH SCALE **",
+            GripAction::FlipArrow => "** FLIP ARROW **",
         }
     }
     /// Whether the option needs a point (or value); the others act at once.
     pub fn needs_point(self) -> bool {
-        !matches!(self, GripAction::RemoveVertex | GripAction::ToLine | GripAction::ResetText | GripAction::RemoveLeader)
+        !matches!(self, GripAction::RemoveVertex | GripAction::ToLine | GripAction::ResetText | GripAction::RemoveLeader | GripAction::FlipArrow)
     }
 }
 
@@ -449,6 +461,8 @@ pub fn grip_actions(kind: &EntityKind, index: usize) -> Vec<GripAction> {
         EntityKind::Arc(_) if index == 1 => vec![GripAction::Radius],
         // A dimension's text grip (the fourth).
         EntityKind::Dimension(_) if index == 3 => vec![GripAction::MoveTextOnly, GripAction::ResetText],
+        // The arrow grips of a linear or aligned dimension: defpt (second arrow) and 4 (first).
+        EntityKind::Dimension(d) if (index == 2 || index == 4) && d.line_dir().is_some() => vec![GripAction::FlipArrow],
         // A multileader's landing grip (the last) adds a leader; a leader's end grip (its
         // first point) removes that leader while another stays.
         EntityKind::MLeader(m) => {
@@ -596,6 +610,11 @@ pub fn grip_action(kind: &EntityKind, index: usize, action: GripAction, to: Opti
             d.block = None;
             // DIMTMOVE 2: the text moves without a leader and the dimension line stays.
             d.overrides.insert("textMove".into(), json!(2));
+        }
+        (EntityKind::Dimension(d), GripAction::FlipArrow) => {
+            let i = if index == 4 { 0 } else { 1 };
+            d.marks.flip_arrows[i] = !d.marks.flip_arrows[i];
+            d.block = None;
         }
         (EntityKind::Dimension(d), GripAction::ResetText) => {
             d.user_text_pos = false;

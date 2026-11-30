@@ -90,6 +90,39 @@ pub struct DimMarks {
     /// Inspection frame, label and rate (DIMINSPECT).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inspect: Option<Inspection>,
+    /// The first and second arrowheads turned the other way (a dimension arrow grip's Flip
+    /// Arrow; DXF groups 74 and 75): an arrow drawn inside points out from outside, and the
+    /// other way round.
+    #[serde(skip_serializing_if = "no_flip")]
+    pub flip_arrows: [bool; 2],
+}
+
+fn no_flip(f: &[bool; 2]) -> bool {
+    !f[0] && !f[1]
+}
+
+impl Dimension {
+    /// A linear or aligned dimension's line direction (unit), from the first extension line
+    /// towards the second for an aligned one.
+    pub fn line_dir(&self) -> Option<Vec2> {
+        match self.kind {
+            DimKind::Linear { rotation } => Some(Vec2::from_angle(rotation)),
+            DimKind::Aligned => {
+                let d = self.p14.xy() - self.p13.xy();
+                (d.len() > 1e-12).then(|| d * (1.0 / d.len()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Where a linear or aligned dimension's line meets its first extension line: the first
+    /// arrow's tip (the second is at `defpt`).
+    pub fn first_arrow_point(&self) -> Option<Vec2> {
+        let u = self.line_dir()?;
+        let d = self.defpt.xy();
+        let p = d + u * (self.p13.xy() - d).dot(u);
+        p.is_finite().then_some(p)
+    }
 }
 
 impl DimMarks {

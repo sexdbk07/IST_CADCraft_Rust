@@ -93,3 +93,18 @@ fn damaged_marks_are_skipped() {
     let got = marks_of(&back);
     assert_eq!(got.first(), Some(&DimMarks::default()), "{got:?}");
 }
+
+/// Flipped arrowheads are DXF groups 74 and 75 on the dimension, read back as written; an
+/// unflipped dimension writes neither.
+#[test]
+fn flipped_arrows_roundtrip() {
+    let mut d = Drawing::new_metric();
+    d.add(&Space::Model, Common::default(), dim(DimKind::Linear { rotation: 0.0 }, DimMarks { flip_arrows: [false, true], ..Default::default() })).unwrap();
+    d.add(&Space::Model, Common::default(), dim(DimKind::Aligned, DimMarks::default())).unwrap();
+    let text = write_dxf(&d);
+    assert!(text.contains("\n 75\n     1\n") || text.contains("\n75\n1\n") || text.lines().any(|l| l.trim() == "75"), "group 75 written");
+    let back = read_dxf(text.as_bytes()).unwrap();
+    let m = marks_of(&back);
+    assert_eq!(m[0].flip_arrows, [false, true]);
+    assert_eq!(m[1].flip_arrows, [false, false]);
+}

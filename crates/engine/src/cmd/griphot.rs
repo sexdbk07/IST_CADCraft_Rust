@@ -376,7 +376,9 @@ impl Interactive for GripEdit {
                     GripAction::HatchOrigin => ("Specify new origin point", Accept::POINT),
                     GripAction::HatchAngle => ("Specify hatch angle", Accept::POINT_OR_NUMBER),
                     GripAction::HatchScale => ("Specify hatch scale", Accept::POINT_OR_NUMBER),
-                    GripAction::RemoveVertex | GripAction::ToLine | GripAction::ResetText | GripAction::RemoveLeader => ("", Accept::POINT),
+                    GripAction::RemoveVertex | GripAction::ToLine | GripAction::ResetText | GripAction::RemoveLeader | GripAction::FlipArrow => {
+                        ("", Accept::POINT)
+                    }
                 };
                 Prompt::new(format!("{} {msg}", a.title()), accept).kw(&["eXit"]).base(base)
             }

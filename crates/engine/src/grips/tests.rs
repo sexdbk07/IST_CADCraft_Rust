@@ -302,3 +302,37 @@ fn dimensions_multileaders_and_hatches_have_grip_options() {
     assert!((turned.angle.to_degrees() - 30.0).abs() < 1e-9);
     assert!(grip_action(&hk, 0, GripAction::HatchScale, None, Some(0.0)).is_none(), "a zero scale is refused");
 }
+
+/// A linear dimension's arrow grips: the first arrow's grip sits where the dimension line meets
+/// the first extension line and moves the line like defpt; both offer Flip Arrow, which turns
+/// that arrowhead only, and the drawing changes with it.
+#[test]
+fn dimension_arrow_grips_flip_their_arrow() {
+    use super::{GripAction, grip_action, grip_actions};
+    let mut s = Session::new();
+    let d = h(&s.execute("dimlinear", &json!({ "p1": [0, 0], "p2": [100, 0], "at": [50, 10] })).unwrap());
+    let dim = kind(&s, d);
+    let grips = dim.grips();
+    assert_eq!(grips.len(), 5, "{grips:?}");
+    assert!(near(grips[4], 0.0, 10.0), "the first arrow at the first extension line: {grips:?}");
+    assert_eq!(grip_actions(&dim, 4), vec![GripAction::FlipArrow]);
+    assert_eq!(grip_actions(&dim, 2), vec![GripAction::FlipArrow]);
+    let Some(EntityKind::Dimension(one)) = grip_action(&dim, 4, GripAction::FlipArrow, None, None) else { panic!("flips") };
+    assert_eq!(one.marks.flip_arrows, [true, false]);
+    let Some(EntityKind::Dimension(both)) = grip_action(&EntityKind::Dimension(one.clone()), 2, GripAction::FlipArrow, None, None) else { panic!("flips") };
+    assert_eq!(both.marks.flip_arrows, [true, true]);
+    let Some(EntityKind::Dimension(back)) = grip_action(&EntityKind::Dimension(both), 4, GripAction::FlipArrow, None, None) else { panic!("flips back") };
+    assert_eq!(back.marks.flip_arrows, [false, true]);
+    // A flipped arrow is drawn differently: the dimension's lines reach past the extension line.
+    let EntityKind::Dimension(plain) = &dim else { panic!() };
+    let st = s.doc().unwrap().dim_style(&plain.style).cloned().unwrap_or_default();
+    let reach = |dm: &cadcraft_doc::Dimension| {
+        let g = cadcraft_render::dimension_geometry(dm, &st, 1.0);
+        g.lines_of(cadcraft_render::LineRole::Dim).flatten().map(|p| p.x).fold(f64::INFINITY, f64::min)
+    };
+    assert!(reach(&one) < reach(plain) - 1e-6, "the flipped first arrow sits outside with a stub");
+    // Moving the first arrow's grip moves the dimension line through the point.
+    let moved = super::stretch_grip(&dim, 4, v(0.0, 25.0)).expect("moves");
+    let EntityKind::Dimension(m) = &moved else { panic!() };
+    assert!((m.defpt.y - 25.0).abs() < 1e-9 && (m.defpt.x - plain.defpt.x).abs() < 1e-9);
+}

@@ -239,28 +239,35 @@ fn draw_linear_lines(config: &DimConfig<'_>, g: &mut DimGeometry, state: &Linear
             seg(geometry, from, from + u * (to - from).dot(u));
         }
     };
-    if state.arrows_inside {
-        let first_inset = if st.suppress_dim1 { 0.0 } else { config.end(g, config.first_arrow, state.f1, -u) };
-        let second_inset = if st.suppress_dim2 { 0.0 } else { config.end(g, config.second_arrow, state.f2, u) };
-        inner(g, state.f1 - u * dle + u * first_inset, state.f2 + u * dle - u * second_inset);
-        to_text(g, state.f2);
-    } else {
-        let stub = config.arrow_size * 2.0;
-        if state.outside_arrows {
-            if !st.suppress_dim1 {
-                config.end(g, config.first_arrow, state.f1, u);
-            }
-            if !st.suppress_dim2 {
-                config.end(g, config.second_arrow, state.f2, -u);
-            }
-            seg(g, state.f1 - u * stub, state.f1);
-            seg(g, state.f2, state.f2 + u * stub);
+    // Each arrow inside or outside the extension lines: as the fit placed them, turned the other
+    // way where Flip Arrow says. An outside arrow gets a stub of dimension line beyond it.
+    let flip = d.marks.flip_arrows;
+    let stub = config.arrow_size * 2.0;
+    let (in1, in2) = (state.arrows_inside != flip[0], state.arrows_inside != flip[1]);
+    // Outside arrows the style suppresses (DIMSOXD) stay away unless flipped there.
+    let (out1, out2) = (!in1 && (state.outside_arrows || flip[0]), !in2 && (state.outside_arrows || flip[1]));
+    let (mut inset1, mut inset2) = (0.0, 0.0);
+    if in1 {
+        inset1 = if st.suppress_dim1 { 0.0 } else { config.end(g, config.first_arrow, state.f1, -u) };
+    } else if out1 {
+        if !st.suppress_dim1 {
+            config.end(g, config.first_arrow, state.f1, u);
         }
-        if st.force_line_inside {
-            inner(g, state.f1, state.f2);
-        }
-        to_text(g, if state.outside_arrows { state.f2 + u * stub } else { state.f2 });
+        seg(g, state.f1 - u * stub, state.f1);
     }
+    if in2 {
+        inset2 = if st.suppress_dim2 { 0.0 } else { config.end(g, config.second_arrow, state.f2, u) };
+    } else if out2 {
+        if !st.suppress_dim2 {
+            config.end(g, config.second_arrow, state.f2, -u);
+        }
+        seg(g, state.f2, state.f2 + u * stub);
+    }
+    if state.arrows_inside || st.force_line_inside || in1 || in2 {
+        let ext = if state.arrows_inside { dle } else { 0.0 };
+        inner(g, state.f1 - u * ext + u * inset1, state.f2 + u * ext - u * inset2);
+    }
+    to_text(g, if out2 { state.f2 + u * stub } else { state.f2 });
     if (d.user_text_pos || state.moved) && st.text_move == 1 && state.has_text {
         let base = state.f1.mid(state.f2);
         let offset = (state.text_mid - base).dot(n).abs();

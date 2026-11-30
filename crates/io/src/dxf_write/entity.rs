@@ -435,6 +435,12 @@ fn write_dimension_entity(w: &mut W, d: &Drawing, e: &Entity, owner: &str, paper
         w.i(70, ty | 32 | if dm.user_text_pos { 128 } else { 0 });
         // The actual measurement (read-only in DXF): AutoLISP's entget shows it.
         w.f(42, if kept && dm.measurement.is_finite() && dm.measurement != 0.0 { dm.measurement } else { g.measurement });
+        // Flipped arrowheads (groups 74 and 75), written only when flipped.
+        for (code, on) in [(74, dm.marks.flip_arrows[0]), (75, dm.marks.flip_arrows[1])] {
+            if on {
+                w.i(code, 1);
+            }
+        }
         if !dm.text.is_empty() {
             w.s(1, crate::dxf_read::mtext_dxf::encode_line(&dm.text));
         }
