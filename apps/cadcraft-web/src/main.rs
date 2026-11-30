@@ -33,8 +33,15 @@ mod web {
     /// host page (`?host=parent`, or `data-host="page"` on the canvas), the browser's
     /// `prefers-reduced-motion` (it stays
     /// live, so View ▸ Accessibility ▸ Animation Effects ▸ Use System Setting follows a change),
-    /// and the document title last written to the page.
-    struct Shell(CadApp, crate::upload::Inbox, Option<crate::host::Bridge>, Option<web_sys::MediaQueryList>, Option<String>);
+    /// the document title last written to the page, and what the browser's autosave copy holds.
+    struct Shell(
+        CadApp,
+        crate::upload::Inbox,
+        Option<crate::host::Bridge>,
+        Option<web_sys::MediaQueryList>,
+        Option<String>,
+        cadcraft_ui_egui::web_autosave::WebAutosave,
+    );
 
     impl eframe::App for Shell {
         /// Runs one frame: takes in files dropped on or picked for the page, drains the background
@@ -60,8 +67,13 @@ mod web {
             self.0.raw_input_hook(ctx, raw);
             cadcraft_ui_egui::cmdline::capture_tab(ctx, raw);
         }
-        /// Preferences and validated panel placement survive reloads; egui memory is not kept.
+        /// Preferences and validated panel placement survive reloads, and a drawing with unsaved
+        /// changes is kept as the autosave copy (eframe saves every half minute and when the page
+        /// is hidden); egui memory is not kept.
         fn save(&mut self, storage: &mut dyn eframe::Storage) {
+            if let Some(copy) = self.5.snapshot(&mut self.0) {
+                storage.set_string(cadcraft_ui_egui::web_autosave::KEY, copy);
+            }
             storage.set_string(cadcraft_ui_egui::options::PROFILE_KEY, self.0.profile_json());
             storage.set_string(cadcraft_ui_egui::PREFS_KEY, self.0.prefs_json());
             match crate::panel_layout::save(&self.0.ui) {
@@ -183,6 +195,14 @@ mod web {
                         {
                             log::warn!("panel layout was not restored: {error}");
                         }
+                        // The autosave copy a closed or crashed tab left: opened as an unsaved
+                        // drawing (an embedding page sends its own drawing instead).
+                        if app_bridge.is_none()
+                            && let Some(copy) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::web_autosave::KEY))
+                            && !copy.is_empty()
+                        {
+                            cadcraft_ui_egui::web_autosave::recover(&mut app, &copy);
+                        }
                         // `?cpu`: no render state for the app, so the canvas draws with egui shapes.
                         if !crate::wants_cpu(&query())
                             && let Some(rs) = &cc.wgpu_render_state
@@ -207,7 +227,7 @@ mod web {
                             bridge.post_ready();
                         });
                         let reduced_motion = web_sys::window().and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten());
-                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None)))
+                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None, Default::default())))
                     }),
                 )
                 .await;
