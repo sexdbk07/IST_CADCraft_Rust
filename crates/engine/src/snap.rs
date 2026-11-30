@@ -406,6 +406,12 @@ fn osnap_in_with_prims(
                 for a in segs.get(i).into_iter().flatten() {
                     for b in segs.get(j).into_iter().flatten() {
                         for x in intersect_ext(&fix_circle(a), &fix_circle(b), false) {
+                            // A crossing found on an ellipse's or spline's chords is moved onto
+                            // the exact curves.
+                            let x = match (near_prims.get(i), near_prims.get(j)) {
+                                (Some(pa), Some(pb)) if curved(pa) || curved(pb) => refine_crossing(pa, a, pb, b, x).unwrap_or(x),
+                                _ => x,
+                            };
                             if x.dist(cursor) <= aperture {
                                 cands.push((real, x));
                             }
@@ -458,6 +464,86 @@ fn segment_may_intersect_probe(segment: &Segment, probe: Option<&Bounds2>) -> bo
 
 fn finite_bounds(bounds: &Bounds2) -> bool {
     !bounds.is_empty() && bounds.min.is_finite() && bounds.max.is_finite()
+}
+
+/// An ellipse or spline: its chords only approximate it.
+fn curved(p: &Prim) -> bool {
+    matches!(p, Prim::Ellipse(_) | Prim::Spline(_))
+}
+
+/// A curve near a point, for Newton steps: its point and derivative at a parameter.
+enum Param<'a> {
+    /// A straight piece: start and direction (parameter along it).
+    Line(Vec2, Vec2),
+    /// A circle or arc: centre and radius (parameter is the angle).
+    Round(Vec2, f64),
+    Ellipse(&'a cadcraft_geom::Ellipse),
+    Spline(&'a cadcraft_geom::Spline),
+}
+
+impl Param<'_> {
+    fn eval(&self, t: f64) -> (Vec2, Vec2) {
+        match self {
+            Param::Line(a, d) => (*a + *d * t, *d),
+            Param::Round(c, r) => (*c + Vec2::from_angle(t) * *r, Vec2::from_angle(t).perp() * *r),
+            Param::Ellipse(e) => (e.at_param(t), e.derivative(t)),
+            Param::Spline(s) => (s.eval(t), s.derivative(t)),
+        }
+    }
+}
+
+/// The exact curve behind primitive `p` (whose chord `seg` held the crossing) and its parameter
+/// nearest `x`.
+fn param_near<'a>(p: &'a Prim, seg: &Segment, x: Vec2) -> Option<(Param<'a>, f64)> {
+    Some(match p {
+        Prim::Ellipse(e) => (Param::Ellipse(e), e.param_of(x)),
+        Prim::Spline(s) => {
+            // The nearest of a few hundred samples, which Newton then sharpens.
+            let (lo, hi) = s.domain();
+            let n = 400;
+            let t = (0..=n).map(|k| lo + (hi - lo) * f64::from(k) / f64::from(n)).min_by(|a, b| s.eval(*a).dist(x).total_cmp(&s.eval(*b).dist(x)))?;
+            (Param::Spline(s), t)
+        }
+        _ => match fix_circle(seg) {
+            Segment::Line(l) => {
+                let d = l.b - l.a;
+                let t = if d.len2() > 0.0 { (x - l.a).dot(d) / d.len2() } else { 0.0 };
+                (Param::Line(l.a, d), t)
+            }
+            Segment::Arc { arc, .. } => (Param::Round(arc.center, arc.radius), (x - arc.center).angle()),
+        },
+    })
+}
+
+/// Newton's method on the two exact curves from the chord crossing `x`: the point where they
+/// cross, if it converges close by (else the chord crossing stands).
+fn refine_crossing(pa: &Prim, sa: &Segment, pb: &Prim, sb: &Segment, x: Vec2) -> Option<Vec2> {
+    let (ca, mut t) = param_near(pa, sa, x)?;
+    let (cb, mut u) = param_near(pb, sb, x)?;
+    let scale = x.x.abs().max(x.y.abs()).max(1.0);
+    for _ in 0..30 {
+        let ((p, dp), (q, dq)) = (ca.eval(t), cb.eval(u));
+        let r = q - p;
+        if r.len() <= 1e-12 * scale {
+            break;
+        }
+        // Solve dp·Δt − dq·Δu = r.
+        let det = dp.x * -dq.y - dp.y * -dq.x;
+        if det.abs() < 1e-18 {
+            return None;
+        }
+        t += (r.x * -dq.y - r.y * -dq.x) / det;
+        u += (dp.x * r.y - dp.y * r.x) / det;
+    }
+    let (p, q) = (ca.eval(t).0, cb.eval(u).0);
+    // Converged, and not run off to another crossing: no further from the chord crossing than
+    // the shorter chord is long.
+    let diag = |s: &Segment| {
+        let b = s.bounds();
+        if b.is_empty() { 0.0 } else { b.min.dist(b.max) }
+    };
+    let reach = diag(sa).min(diag(sb));
+    (p.is_finite() && p.dist(q) <= 1e-9 * scale && p.dist(x) <= reach).then_some(p)
 }
 
 /// Whether a primitive has a meaningful extension (a line, an arc, a circle, an xline or ray).
@@ -1434,6 +1520,25 @@ mod tests {
     fn annotative_blank_mleader_keeps_its_ins_snaps_among_blank_frames() {
         assert_eq!(crowded_blank_mleader_ins(None, Vec2::new(6.1, -0.1)), Some(Vec2::new(6.0, 0.0)), "text");
         assert_eq!(crowded_blank_mleader_ins(Some(30.0), Vec2::new(30.1, -0.1)), Some(Vec2::new(30.0, 0.0)), "block");
+    }
+
+    /// Intersections with an ellipse are exact, not where its chords cross: a vertical line at
+    /// x = 5 meets the ellipse x²/100 + y²/25 = 1 at y = 5·√0.75, and a circle meets it where
+    /// both equations hold.
+    #[test]
+    fn intersections_with_an_ellipse_are_on_the_curve() {
+        let mut d = Drawing::new_imperial();
+        let e = cadcraft_doc::Ellipse { center: Vec3::ZERO, major: Vec3::new(10.0, 0.0, 0.0), ratio: 0.5, start: 0.0, end: std::f64::consts::TAU };
+        d.add(&Space::Model, Common::default(), EntityKind::Ellipse(e)).unwrap();
+        d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::new(5.0, -10.0, 0.0), b: Vec3::new(5.0, 10.0, 0.0) })).unwrap();
+        let want = Vec2::new(5.0, 5.0 * 0.75f64.sqrt());
+        let h = osnap(&d, &Space::Model, want + Vec2::new(0.1, 0.1), 0.5, mode::INT, None, false).unwrap();
+        assert!(h.point.near(want, 1e-9), "{:?} vs {want:?}", h.point);
+        d.add(&Space::Model, Common::default(), EntityKind::Circle(cadcraft_doc::Circle { center: Vec3::new(10.0, 0.0, 0.0), radius: 3.0 })).unwrap();
+        let h = osnap(&d, &Space::Model, Vec2::new(8.4, 2.5), 0.5, mode::INT, None, false).unwrap();
+        let p = h.point;
+        assert!((p.x * p.x / 100.0 + p.y * p.y / 25.0 - 1.0).abs() < 1e-9, "on the ellipse: {p:?}");
+        assert!(((p - Vec2::new(10.0, 0.0)).len() - 3.0).abs() < 1e-9, "on the circle: {p:?}");
     }
 
     #[test]
