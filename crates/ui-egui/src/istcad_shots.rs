@@ -641,7 +641,8 @@ fn istcad_feature_shots() {
     }
     app.run("rectang", json!({ "p1": [0, 10], "p2": [10, 18] })).unwrap();
     app.run("circle", json!({ "center": [5, 14], "radius": 2 })).unwrap();
-    let hs: Vec<String> = app.session.doc().unwrap().model.iter().rev().take(2).map(|e| e.handle.hex()).collect();
+    let all: Vec<String> = app.session.doc().unwrap().model.iter().map(|e| e.handle.hex()).collect();
+    let hs = all[all.len() - 2..].to_vec();
     app.run("mpolygon", json!({ "handles": hs, "pattern": "ANSI31" })).unwrap();
     let t = app.run("table", json!({ "at": [14, 18], "rows": 3, "cols": 2, "colWidth": 6, "rowHeight": 1 })).unwrap();
     if let Some(h) = t["handle"].as_str() {
