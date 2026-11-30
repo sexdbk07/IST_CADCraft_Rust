@@ -49,11 +49,20 @@ pub(crate) fn offset_kind(k: &EntityKind, dist: f64, side: Vec2) -> Option<Entit
                 let (x, y) = (d.dot(u) * b, d.dot(u.perp()) * a);
                 x * x + y * y < (a * b) * (a * b)
             };
-            // offset_points shifts along the left normal, which points into a counter-clockwise ellipse.
-            let mut pts = Vec::new();
-            ge.tessellate(e.major.xy().len() * 1e-3, &mut pts);
-            let off = offset_points(&pts, if inside { dist } else { -dist }, ge.is_full());
-            Some(lwpoly(off.into_iter().map(PolyVertex::new).collect(), ge.is_full()))
+            // A spline through points offset along the exact normal (the left one points into the
+            // counter-clockwise ellipse), as AutoCAD offsets an ellipse to a spline.
+            let sweep = ge.sweep();
+            let n = ((sweep / std::f64::consts::TAU) * 96.0).ceil().clamp(8.0, 96.0) as usize;
+            let full = ge.is_full();
+            let d = if inside { dist } else { -dist };
+            let pts: Vec<Vec2> = (0..if full { n } else { n + 1 })
+                .map(|k| {
+                    let t = ge.start + sweep * k as f64 / n as f64;
+                    ge.at_param(t) + ge.derivative(t).perp().normalized() * d
+                })
+                .filter(|p| p.is_finite())
+                .collect();
+            (pts.len() >= 3).then(|| EntityKind::Spline(cadcraft_geom::Spline::from_fit(&pts, full)))
         }
         EntityKind::LwPolyline(p) => {
             let pl = Polyline { vertices: p.vertices.clone(), closed: p.closed };
@@ -78,9 +87,20 @@ pub(crate) fn offset_kind(k: &EntityKind, dist: f64, side: Vec2) -> Option<Entit
             let mid = pts.get(n / 2).copied()?;
             let next = pts.get((n / 2 + 1).min(n.saturating_sub(1))).copied()?;
             let left = (next - mid).cross(side - mid) > 0.0;
-            let off = offset_points(&pts, if left { dist } else { -dist }, sp.closed);
+            let d = if left { dist } else { -dist };
+            // Points offset along the exact normal, several per span, fitted again.
+            let (lo, hi) = sp.domain();
+            let k = (sp.control.len() * 8).clamp(64, 1000);
+            let off: Vec<Vec2> = (0..if sp.closed { k } else { k + 1 })
+                .filter_map(|i| {
+                    let t = lo + (hi - lo) * i as f64 / k as f64;
+                    let dv = sp.derivative(t);
+                    (dv.len() > 1e-12).then(|| sp.eval(t) + dv.perp().normalized() * d)
+                })
+                .filter(|p| p.is_finite())
+                .collect();
             // A closed spline stays closed (periodic), smooth across its start point.
-            Some(EntityKind::Spline(cadcraft_geom::Spline::from_fit(&decimate(&off, 40), sp.closed)))
+            (off.len() >= 3).then(|| EntityKind::Spline(cadcraft_geom::Spline::from_fit(&off, sp.closed)))
         }
         EntityKind::XLine(r) | EntityKind::Ray(r) => {
             let ln = Line::new(r.base.xy(), r.base.xy() + r.dir.xy());
@@ -213,7 +233,7 @@ pub(super) fn run_offset(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The copy at the source's height, as AutoCAD 2024's OFFSET makes it: a line's end Zs, an arc's
-/// or circle's centre Z, a polyline's elevation (an ellipse's offset, a polyline, at its centre Z).
+/// or circle's centre Z, a polyline's elevation.
 fn keep_z(src: &EntityKind, k: &mut EntityKind) {
     match (src, k) {
         (EntityKind::Line(s), EntityKind::Line(l)) => {
@@ -223,7 +243,6 @@ fn keep_z(src: &EntityKind, k: &mut EntityKind) {
         (EntityKind::Circle(s), EntityKind::Circle(c)) => c.center.z = s.center.z,
         (EntityKind::Arc(s), EntityKind::Arc(a)) => a.center.z = s.center.z,
         (EntityKind::LwPolyline(s), EntityKind::LwPolyline(p)) => p.elevation = s.elevation,
-        (EntityKind::Ellipse(s), EntityKind::LwPolyline(p)) => p.elevation = s.center.z,
         (EntityKind::Ray(s) | EntityKind::XLine(s), EntityKind::Ray(r) | EntityKind::XLine(r)) => r.base.z = s.base.z,
         _ => {}
     }

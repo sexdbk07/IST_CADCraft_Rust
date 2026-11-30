@@ -11,12 +11,12 @@ fn last_handle(s: &Session) -> String {
     e.handle.hex()
 }
 
-/// The largest (x, y) over the vertices of the last polyline.
+/// The largest (x, y) over the last object, the offset copy (a spline, as AutoCAD makes it).
 fn last_poly_max(s: &Session) -> (f64, f64) {
     let d = s.doc().unwrap();
     let Some(e) = d.model.iter().last() else { panic!("empty drawing") };
-    let EntityKind::LwPolyline(p) = &e.kind else { panic!("not a polyline: {:?}", e.kind) };
-    p.vertices.iter().fold((f64::MIN, f64::MIN), |(x, y), v| (x.max(v.p.x), y.max(v.p.y)))
+    let EntityKind::Spline(sp) = &e.kind else { panic!("not a spline: {:?}", e.kind) };
+    sp.tessellate(1e-4).iter().fold((f64::MIN, f64::MIN), |(x, y), p| (x.max(p.x), y.max(p.y)))
 }
 
 #[test]

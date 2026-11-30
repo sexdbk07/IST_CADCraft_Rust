@@ -62,7 +62,7 @@ constraints 10%.
 | Pair | AutoCAD | CADCraft |
 |---|---|---|
 | line–line, line–circle/arc, circle–circle | exact | closed form, exact; tangency decided by a fixed `|disc| ≤ 1e-12·a`, so near-tangent cases depend on scale |
-| line/arc–ellipse | exact (quartic) | **tessellated**: 1e-4 world units in TRIM, 1e-3 in snaps; TRIM refines with 720 samples + 60-step bisection, near-exact against line/arc cutters (`modify2.rs:1946-1995`) |
+| line/arc–ellipse | exact (quartic) | tessellated, then refined on the exact curves by Newton steps in object snaps; 1e-4 world units in TRIM; TRIM refines with 720 samples + 60-step bisection, near-exact against line/arc cutters (`modify2.rs:1946-1995`) |
 | line/arc–spline | exact to tolerance (subdivision + Newton) | tessellated as above |
 | ellipse–ellipse, ellipse–spline, spline–spline | exact to tolerance | **polygon approximations** only |
 | Self-intersections (curves, offset loops) | yes | **no routine** |
@@ -74,8 +74,8 @@ constraints 10%.
 |---|---|---|
 | Line, ray, xline | exact | exact |
 | Circle, arc | exact | exact (radius change) |
-| Ellipse | spline approximation within tolerance | **a polyline** from tessellation at 1e-3 × major axis |
-| Spline | spline approximation within tolerance | tessellate at 1e-3, offset vertices along normals, keep about 40 points, refit: **lossy** |
+| Ellipse | spline approximation within tolerance | a spline fitted through up to 96 points offset along the exact normal |
+| Spline | spline approximation within tolerance | points offset along the exact normal (8 per control point, 64–1000), refitted |
 | Polyline with arcs | exact, with self-intersection trimming, OFFSETGAPTYPE (extend, fillet, chamfer) | segments offset and joined at neighbours' intersections; arc bulges are recomputed from the joined endpoints (#825), **no loop cleanup**, collapsed segments not removed; OFFSETGAPTYPE only echoed |
 | Options: Through, Erase, Layer, Multiple | yes | see [gaps.md](gaps.md) |
 
