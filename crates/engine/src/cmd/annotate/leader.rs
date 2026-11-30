@@ -373,7 +373,8 @@ fn qleader_points(s: &Session) -> usize {
 impl QLeaderM {
     /// The leader is complete: on to what follows it.
     fn after_points(&mut self, s: &mut Session) -> Result<Step> {
-        match s.settings.qleader_annotation.as_str() {
+        let kind = s.settings.qleader_annotation.clone();
+        match kind.as_str() {
             "none" => self.finish(s, Annotation::None),
             "copy" => {
                 self.ask = QAsk::Copy;
@@ -489,7 +490,7 @@ impl Interactive for QLeaderM {
                             return Ok(Step::Continue);
                         }
                     },
-                    Input::Point(p) => self.width = self.pts.last().map_or(0.0, |l| l.dist(p)),
+                    Input::Point(p) => self.width = self.pts.last().map_or(0.0, |l| l.dist(*p)),
                     _ => return Ok(Step::Continue),
                 }
                 self.ask = QAsk::FirstLine;
