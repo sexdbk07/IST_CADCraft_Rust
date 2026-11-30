@@ -127,3 +127,24 @@ fn typed_cell_style() {
     assert_eq!((c.text_height, c.fill, c.align, c.format), (0.3, Some(Color::Index(4)), 8, CellFormat::Percent));
     assert_eq!(c.name, "Notes");
 }
+
+#[test]
+fn table_wrap_long_cell_text_and_grow_its_row() {
+    let mut s = Session::new();
+    let h = new_table(&mut s);
+    let before = table(&s, &h);
+    // Short text fits on one line: no row changes.
+    s.execute("table.set", &json!({ "handle": h, "row": 2, "col": 0, "text": "ab" })).unwrap();
+    assert_eq!(table(&s, &h).row_heights, before.row_heights);
+    s.execute("table.set", &json!({ "handle": h, "row": 2, "col": 0, "text": "a much longer description of the item than fits" }))
+        .unwrap();
+    let t = table(&s, &h);
+    assert!(t.row_heights[2] > before.row_heights[2], "{:?} → {:?}", before.row_heights, t.row_heights);
+    for r in (0..t.row_heights.len()).filter(|r| *r != 2) {
+        assert_eq!(t.row_heights[r], before.row_heights[r], "row {r} is unchanged");
+    }
+    // The text wraps inside its cell, less the margins.
+    let g = render::table_geometry(s.doc().unwrap(), &t);
+    let tx = g.texts.iter().find(|x| x.row == 2 && x.col == 0).unwrap();
+    assert!(tx.width > 0.0 && tx.width < t.col_widths[0], "{}", tx.width);
+}

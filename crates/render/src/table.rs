@@ -38,6 +38,8 @@ pub struct TableText {
     /// MTEXT attachment (1 top left … 9 bottom right).
     pub attach: u8,
     pub height: f64,
+    /// The width the text wraps to: the cell's (merged cells' total) less its side margins.
+    pub width: f64,
     pub color: Color,
     pub style: String,
     pub text: String,
@@ -369,6 +371,7 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
             at: p(x, y),
             attach,
             height: cell.text_height.filter(|h| h.is_finite() && *h > 0.0).map_or(cs.text_height, |h| h * k),
+            width: (x1 - x0 - 2.0 * cs.margin_h).max(0.0),
             color: cs.text_color,
             style: cs.text_style.clone(),
             text: cell.text.clone(),
@@ -406,22 +409,58 @@ pub(crate) fn draw(b: &mut Builder, ctx: &Ctx, t: &Table, rgb: Ink, lw: f32) {
         return;
     }
     for tx in &g.texts {
-        let ts = crate::text_style(ctx.d, &tx.style);
-        let font = crate::style_font(&ts);
-        // Cell content is MTEXT (`\P`, `{\Q15;…}`, `\F…;`): laid out as such, at the cell's
-        // alignment point (its numbering is MTEXT's attachment).
-        let mp = cadcraft_fonts::MTextParams {
-            attach: tx.attach,
-            font,
-            width_factor: ts.width_factor,
-            oblique: ts.oblique,
-            ..cadcraft_fonts::MTextParams::new(tx.at, tx.height)
-        };
-        let layout = cadcraft_fonts::layout_mtext_with(&tx.text, &mp);
+        let layout = cell_text_layout(ctx.d, tx);
         for piece in &layout.pieces {
             b.shaped(ctx, style_ink(tx.color, rgb), lw, &piece.shaped);
         }
     }
+}
+
+/// A cell's text laid out: cell content is MTEXT (`\P`, `{\Q15;…}`, `\F…;`), placed at the
+/// cell's alignment point (its numbering is MTEXT's attachment) and wrapped to the cell's width.
+fn cell_text_layout(d: &Drawing, tx: &TableText) -> cadcraft_fonts::MTextLayout {
+    let ts = crate::text_style(d, &tx.style);
+    let font = crate::style_font(&ts);
+    let mp = cadcraft_fonts::MTextParams {
+        attach: tx.attach,
+        font,
+        width: tx.width,
+        width_factor: ts.width_factor,
+        oblique: ts.oblique,
+        ..cadcraft_fonts::MTextParams::new(tx.at, tx.height)
+    };
+    cadcraft_fonts::layout_mtext_with(&tx.text, &mp)
+}
+
+/// The height each row needs for its cells' wrapped text (text of more than one line, in cells
+/// that span one row): the lines at MTEXT's line pitch plus the cell's top and bottom margins.
+/// Rows whose text fits on one line get 0. Used to grow rows when a cell's text wraps.
+pub fn table_row_fit(d: &Drawing, t: &Table) -> Vec<f64> {
+    let rows = t.row_heights.len().min(10_000);
+    let mut out = vec![0.0; rows];
+    // The table as one part: a broken table's rows need the same height in every part.
+    let g = layout(d, &Table { breaks: None, ..t.clone() });
+    let st = table_style_of(d, t);
+    let k = style_scale(&st, t);
+    for tx in &g.texts {
+        let spans_one = t.cells.get(tx.row).and_then(|r| r.get(tx.col)).and_then(|c| c.merged).is_none_or(|(rs, _)| rs <= 1);
+        if !spans_one || tx.width <= 0.0 {
+            continue;
+        }
+        let n = cell_text_layout(d, tx).lines.len();
+        if n < 2 {
+            continue;
+        }
+        let margin = st.cell_style(t.cell_style_name(tx.row, tx.col)).margin_v * k;
+        let need = tx.height + (n - 1) as f64 * tx.height * 5.0 / 3.0 + 2.0 * margin;
+        if let Some(r) = out.get_mut(tx.row)
+            && need.is_finite()
+            && need > *r
+        {
+            *r = need;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use cadcraft_engine::geom::{Mat3, Vec2};
 use serde_json::json;
 
 fn hx(v: &serde_json::Value) -> String {
-    v["handle"].as_str().unwrap().to_string()
+    v["handle"].as_str().or_else(|| v["handles"][0].as_str()).unwrap_or_else(|| panic!("no handle in {v}")).to_string()
 }
 
 /// World centres of the circles `e` draws through nested block references.

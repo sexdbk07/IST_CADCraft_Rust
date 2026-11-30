@@ -204,6 +204,13 @@ fn edit(s: &mut Session, p: &Value, id: &str, f: impl FnOnce(&mut Table) -> std:
     f(&mut t).map_err(|m| bad(id, m))?;
     let st = cadcraft_render::table_style_of(s.doc()?, &t);
     formula::recalc(&mut t, &st);
+    // Rows grow to fit text that wraps in its cell (they are not made shorter).
+    let fit = cadcraft_render::table_row_fit(s.doc()?, &t);
+    for (rh, need) in t.row_heights.iter_mut().zip(fit) {
+        if need > *rh {
+            *rh = need;
+        }
+    }
     s.doc_mut()?.modify_entity(h, |e| e.kind = EntityKind::Table(t))?;
     Ok(json!({ "handle": h.hex() }))
 }
