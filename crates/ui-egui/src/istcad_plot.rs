@@ -20,8 +20,8 @@
 //!
 //! Scale lineweights (model space: lineweights follow the plot scale, at least 0.05 mm) and the
 //! default lineweight (what objects with the Default lineweight plot at) go to `plot` as
-//! `scaleLineweights` and `defaultLineweight`. iStCAD's layout viewport card has no equivalent
-//! yet.
+//! `scaleLineweights` and `defaultLineweight`. The Layout viewport card edits the layout's first
+//! viewport (MVIEW makes one when there is none).
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, TextureHandle, vec2};
 use serde_json::{Value, json};
@@ -123,6 +123,8 @@ pub(crate) struct Settings {
     /// follows them.
     pub pen: u8,
     pub pens_rev: u32,
+    /// The drawing's revision, so the preview follows edits (the layout viewport card's).
+    pub doc_rev: u64,
 }
 
 impl Settings {
@@ -151,6 +153,7 @@ impl Settings {
             open_after: true,
             pen: 1,
             pens_rev: 0,
+            doc_rev: 0,
         }
     }
 
@@ -315,6 +318,102 @@ fn number(ui: &mut egui::Ui, v: &mut f64) -> bool {
     ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(3).update_while_editing(false)).changed()
 }
 
+/// A change from the Layout viewport card.
+#[derive(Debug, PartialEq)]
+enum VpEdit {
+    /// "Show model in this layout" with no viewport: make one over the printable area.
+    Create,
+    /// Properties of the viewport (`properties.set` keys).
+    Set(Value),
+    /// "Current view": the model view now shown on the Model tab goes to the viewport's centre.
+    CurrentView,
+}
+
+/// The layout's first viewport (not the paper-space one): its handle and itself.
+fn layout_viewport(app: &CadApp, layout: &str) -> Option<(cadcraft_doc::Handle, cadcraft_doc::Viewport)> {
+    let d = app.session.doc().ok()?;
+    let sp = cadcraft_doc::Space::Paper(layout.to_string());
+    d.space(&sp)?.iter().find_map(|e| match &e.kind {
+        cadcraft_doc::EntityKind::Viewport(v) if v.id != 1 => Some((e.handle, v.clone())),
+        _ => None,
+    })
+}
+
+/// iStCAD's Layout viewport card (layouts only), on the layout's first viewport: shown or not,
+/// its lower-left corner and size on the sheet (mm), the model point at its centre and its
+/// scale 1:n, and Current view.
+fn viewport_card(ui: &mut egui::Ui, vp: Option<&(cadcraft_doc::Handle, cadcraft_doc::Viewport)>) -> Option<VpEdit> {
+    let mut edit = None;
+    card(ui, "Layout viewport", |ui| {
+        let Some((_, v)) = vp else {
+            let mut on = false;
+            if ui.checkbox(&mut on, crate::tl!("Show model in this layout")).changed() && on {
+                edit = Some(VpEdit::Create);
+            }
+            return;
+        };
+        let mut on = v.on;
+        if ui.checkbox(&mut on, crate::tl!("Show model in this layout")).changed() {
+            edit = Some(VpEdit::Set(json!({ "on": on })));
+        }
+        // Typed values only (no dragging), so each change is one step to undo.
+        let field = |ui: &mut egui::Ui, label: &str, mut x: f64, width: f32| -> Option<f64> {
+            ui.label(RichText::new(label).color(MUTED));
+            let r = ui.add_sized(vec2(width, 22.0), egui::DragValue::new(&mut x).speed(0.0).max_decimals(3).update_while_editing(false));
+            r.changed().then_some(x)
+        };
+        let (w, h) = (v.width, v.height);
+        let (x0, y0) = (v.center.x - w / 2.0, v.center.y - h / 2.0);
+        ui.horizontal(|ui| {
+            if let Some(x) = field(ui, "X", x0, 48.0) {
+                edit = Some(VpEdit::Set(json!({ "centerX": x + w / 2.0 })));
+            }
+            if let Some(y) = field(ui, "Y", y0, 48.0) {
+                edit = Some(VpEdit::Set(json!({ "centerY": y + h / 2.0 })));
+            }
+            if let Some(nw) = field(ui, "W", w, 48.0).filter(|x| *x > 0.0) {
+                edit = Some(VpEdit::Set(json!({ "width": nw, "centerX": x0 + nw / 2.0 })));
+            }
+            if let Some(nh) = field(ui, "H", h, 48.0).filter(|x| *x > 0.0) {
+                edit = Some(VpEdit::Set(json!({ "height": nh, "centerY": y0 + nh / 2.0 })));
+            }
+        });
+        ui.horizontal(|ui| {
+            if let Some(x) = field(ui, crate::tl!("Model center"), v.view_center.x, 64.0) {
+                edit = Some(VpEdit::Set(json!({ "viewCenterX": x })));
+            }
+            if let Some(y) = field(ui, "", v.view_center.y, 64.0) {
+                edit = Some(VpEdit::Set(json!({ "viewCenterY": y })));
+            }
+            let n = if v.view_height > 0.0 && v.height > 0.0 { v.view_height / v.height } else { 1.0 };
+            if let Some(n) = field(ui, "1:", n, 52.0).filter(|x| *x > 0.0) {
+                edit = Some(VpEdit::Set(json!({ "customScale": 1.0 / n })));
+            }
+            if ui.button(crate::tl!("Current view")).on_hover_text(crate::tl!("Show in the viewport what the Model tab shows now")).clicked() {
+                edit = Some(VpEdit::CurrentView);
+            }
+        });
+    });
+    edit
+}
+
+/// Carry out a Layout viewport card change through the `mview` and `properties.set` commands.
+fn apply_viewport(app: &mut CadApp, layout: &str, vp: Option<&(cadcraft_doc::Handle, cadcraft_doc::Viewport)>, e: VpEdit) -> Result<(), String> {
+    match (e, vp) {
+        (VpEdit::Create, _) => app.run("mview", json!({ "layout": layout })).map(|_| ()),
+        (VpEdit::Set(mut p), Some((h, _))) => {
+            p["handles"] = json!([h.hex()]);
+            app.run("properties.set", p).map(|_| ())
+        }
+        (VpEdit::CurrentView, Some((h, _))) => {
+            let c = app.session.state().ok().and_then(|s| s.views.iter().find(|(sp, _)| *sp == cadcraft_doc::Space::Model).map(|(_, v)| v.center));
+            let Some(c) = c else { return Err(crate::tl!("Open the Model tab once to have a view to use.").to_string()) };
+            app.run("properties.set", json!({ "handles": [h.hex()], "viewCenterX": c.x, "viewCenterY": c.y })).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The dialog. Returns an action to run (Apply to layout), as the other dialogs do.
 pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Option<(&'static str, Value)> {
     if app.session.doc().is_err() {
@@ -330,8 +429,11 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Option<
         status: String::new(),
         picking: false,
     });
+    st.settings.doc_rev = app.session.state().map_or(0, |s| s.revision);
     let before = st.settings.clone();
     let model = st.settings.target == "Model";
+    let viewport = if model { None } else { layout_viewport(app, &st.settings.target) };
+    let mut vp_edit: Option<VpEdit> = None;
     let mut targets = vec!["Model".to_string()];
     if let Ok(d) = app.session.doc() {
         let mut ls: Vec<_> = d.layouts.iter().map(|l| (l.tab_order, l.name.clone())).collect();
@@ -381,6 +483,9 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Option<
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
                         pen_edit = left_column(ui, &mut st.settings, model, area, &mut pick, pens.as_ref());
+                        if !model {
+                            vp_edit = viewport_card(ui, viewport.as_ref());
+                        }
                     });
                 });
                 ui.add_space(10.0);
@@ -430,6 +535,11 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Option<
         });
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
+    }
+    if let Some(e) = vp_edit
+        && let Err(e) = apply_viewport(app, &st.settings.target, viewport.as_ref(), e)
+    {
+        st.status = e;
     }
     if let Some(e) = pen_edit {
         match apply_pen(app, &e) {
@@ -895,6 +1005,7 @@ mod tests {
             open_after: false,
             pen: 1,
             pens_rev: 0,
+            doc_rev: 0,
         }
     }
 
@@ -967,5 +1078,32 @@ mod tests {
             return;
         }
         assert!(st.preview.is_some(), "{}", st.status);
+    }
+
+    /// The Layout viewport card: "Show model" on a layout without a viewport makes one; typed
+    /// sizes, the model centre and the scale change it (one undo step each), and a scale 1:n
+    /// shows n drawing units per sheet unit.
+    #[test]
+    fn layout_viewport_card_makes_and_edits_the_viewport() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let layout = app.session.doc().unwrap().layouts[0].name.clone();
+        // Start from a layout with no viewport of its own.
+        if let Some((h, _)) = layout_viewport(&app, &layout) {
+            app.session.set_selection(vec![h]);
+            app.run("erase", json!({})).unwrap();
+        }
+        assert!(layout_viewport(&app, &layout).is_none());
+        apply_viewport(&mut app, &layout, None, VpEdit::Create).unwrap();
+        let vp = layout_viewport(&app, &layout).expect("Show model made a viewport");
+        let w = vp.1.width;
+        apply_viewport(&mut app, &layout, Some(&vp), VpEdit::Set(json!({ "width": w / 2.0 }))).unwrap();
+        apply_viewport(&mut app, &layout, Some(&vp), VpEdit::Set(json!({ "viewCenterX": 123.0, "customScale": 0.01 }))).unwrap();
+        let (_, v) = layout_viewport(&app, &layout).unwrap();
+        assert!(v.width < w, "narrower");
+        assert!((v.view_center.x - 123.0).abs() < 1e-9);
+        assert!((v.view_height / v.height - 100.0).abs() < 1e-6, "1:100");
+        app.run("u", json!({})).unwrap();
+        let (_, v) = layout_viewport(&app, &layout).unwrap();
+        assert!((v.view_center.x - 123.0).abs() > 1e-9, "one change undoes as one step");
     }
 }

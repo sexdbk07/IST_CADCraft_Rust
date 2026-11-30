@@ -41,7 +41,7 @@ jobs:
       - name: Engine Properties and groups tests
         run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress"
       - name: UI unit tests (iStCAD shell + theme)
-        run: cargo test --locked -p cadcraft-ui-egui --lib -- istcad theme lasso groupdlg matchdlg inherit_properties preview_then toldlg
+        run: cargo test --locked -p cadcraft-ui-egui --lib -- istcad theme lasso groupdlg matchdlg inherit_properties preview_then toldlg layout_viewport_card
       - name: IO unit tests (DXF/DWG text and attributes)
         run: cargo test --locked -p cadcraft-io --lib -- attribute kept_dimension referenced_layer family_only pdf triangles lineweights
       - name: PDF text tests

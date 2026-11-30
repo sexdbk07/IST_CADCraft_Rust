@@ -799,6 +799,13 @@ fn viewport(v: &mut cadcraft_doc::Viewport, c: &Call<'_>, used: &mut Used<'_>) {
     if let Some(sc) = scale_to {
         v.view_height = v.height / sc;
     }
+    // The model point at the viewport's centre.
+    for (key, slot) in [("viewCenterX", &mut v.view_center.x), ("viewCenterY", &mut v.view_center.y)] {
+        if let Some(x) = c.num(key).filter(|x| x.abs() < 1e15) {
+            *slot = x;
+            used.insert(key);
+        }
+    }
     if let Some(x) = c.num("twistAngle") {
         v.twist = x.to_radians();
         used.insert("twistAngle");

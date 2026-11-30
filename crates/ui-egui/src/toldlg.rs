@@ -175,7 +175,7 @@ pub fn resume(app: &mut CadApp) {
     }
 }
 
-fn material_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, m: &mut usize, name: &str) {
+fn material_combo(ui: &mut egui::Ui, id: impl egui::AsIdSalt, m: &mut usize, name: &str) {
     let _ = egui::ComboBox::from_id_salt(id).width(34.0).selected_text(MATERIALS.get(*m).map_or("—", |c| if c.1.is_empty() { "—" } else { c.1 })).show_ui(ui, |ui| {
         for (i, (label, _)) in MATERIALS.iter().enumerate() {
             ui.selectable_value(m, i, crate::i18n::t(label));

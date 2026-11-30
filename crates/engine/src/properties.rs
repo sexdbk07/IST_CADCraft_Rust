@@ -1012,6 +1012,8 @@ fn shape_groups(c: &Ctx, ents: &[&Entity]) -> Vec<Group> {
                     c.row("locked", "Display locked", Kind::Bool, vs.iter().map(|v| json!(v.locked))).quick(),
                     std_row,
                     c.row("customScale", "Custom scale", Kind::Number, vs.iter().copied().map(scale)),
+                    c.row("viewCenterX", "View center X", Kind::Distance, vs.iter().map(|v| n(v.view_center.x))),
+                    c.row("viewCenterY", "View center Y", Kind::Distance, vs.iter().map(|v| n(v.view_center.y))),
                     c.row("twistAngle", "Twist angle", Kind::Angle, vs.iter().map(|v| n(v.twist.to_degrees()))),
                 ],
             },
