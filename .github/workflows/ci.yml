@@ -47,7 +47,7 @@ jobs:
       - name: PDF text tests
         run: cargo test --locked -p cadcraft-io --test pdf_text
       - name: IO integration tests (dimension marks)
-        run: cargo test --locked -p cadcraft-io --test it -- dim_marks
+        run: cargo test --locked -p cadcraft-io --test it -- dim_marks mleader_roots
       - name: Render integration tests (hatch patterns)
         run: cargo test --locked -p cadcraft-render --test it -- pattern_swatches brick_joints alternate_tolerances
       - name: Render unit tests (display-list chunk cache)

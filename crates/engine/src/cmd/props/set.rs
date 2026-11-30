@@ -584,6 +584,7 @@ fn mleader<'c>(m: &mut cadcraft_doc::MLeader, c: &'c Call<'_>, used: &mut Used<'
     // one, down and to the left of the landing (it can then be moved with its grips).
     if str_param(c.p, "leaderType").is_some_and(|v| v.trim().eq_ignore_ascii_case("none")) {
         m.leaders.clear();
+        m.roots.clear();
         used.insert("leaderType");
     } else if let Some(kind) = leader_type(c) {
         if m.leaders.is_empty() {

@@ -281,18 +281,22 @@ fn draw_mleader(b: &mut Builder, ctx: &Ctx, e: &Entity, m: &cadcraft_doc::MLeade
             b.tris(ctx, rgb, &dim::arrow(*a, (*a - *n).normalized(), m.arrow_size));
         }
     }
+    // Each landing's dogleg runs toward the content (the main landing's, then the further roots').
+    let anchor = m.text.as_ref().map(|t| t.insert.x).or(m.block.as_ref().map(|i| i.insert.x));
+    if let Some(ax) = anchor {
+        let main = (m.text.is_some() || !m.leaders.is_empty()).then_some(m.landing.xy());
+        let doglegs = main.into_iter().chain(m.roots.iter().filter(|r| !r.leaders.is_empty()).map(|r| r.landing.xy()));
+        for land in doglegs {
+            if m.dogleg > 0.0 || m.text.is_some() {
+                let dir = if ax >= land.x { 1.0 } else { -1.0 };
+                b.polyline(ctx, rgb, lw, &[land, land + Vec2::new(m.dogleg * dir, 0.0)]);
+            }
+        }
+    }
     if let Some(t) = &m.text {
-        let land = m.landing.xy();
-        let dir = if t.insert.x >= land.x { 1.0 } else { -1.0 };
-        b.polyline(ctx, rgb, lw, &[land, land + Vec2::new(m.dogleg * dir, 0.0)]);
         mtext(b, ctx, t, rgb, lw);
     }
     if let Some(ins) = &m.block {
-        if m.dogleg > 0.0 && !m.leaders.is_empty() {
-            let land = m.landing.xy();
-            let dir = if ins.insert.x >= land.x { 1.0 } else { -1.0 };
-            b.polyline(ctx, rgb, lw, &[land, land + Vec2::new(m.dogleg * dir, 0.0)]);
-        }
         insert(b, ctx, e, ins, rgb, own);
     }
 }

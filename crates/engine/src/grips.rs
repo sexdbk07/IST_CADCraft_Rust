@@ -236,23 +236,20 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
         }
         EntityKind::Leader(l) => set_xy(l.vertices.get_mut(index)?, to),
         EntityKind::MLine(m) => set_xy(&mut m.vertices.get_mut(index)?.p, to),
-        EntityKind::MLeader(m) => {
-            let mut idx = 0usize;
-            let mut done = false;
-            'outer: for l in &mut m.leaders {
-                for v in l.iter_mut() {
-                    if idx == index {
-                        set_xy(v, to);
-                        done = true;
-                        break 'outer;
-                    }
-                    idx += 1;
-                }
-            }
-            if !done {
-                // The landing grip moves the landing and its content.
+        EntityKind::MLeader(m) => match m.grip_ref(index)? {
+            cadcraft_doc::MLeaderGrip::Point(l, v) => set_xy(m.leaders.get_mut(l)?.get_mut(v)?, to),
+            cadcraft_doc::MLeaderGrip::RootPoint(r, l, v) => set_xy(m.roots.get_mut(r)?.leaders.get_mut(l)?.get_mut(v)?, to),
+            // A further landing moves on its own; the content stays with the main landing.
+            cadcraft_doc::MLeaderGrip::RootLanding(r) => set_xy(&mut m.roots.get_mut(r)?.landing, to),
+            cadcraft_doc::MLeaderGrip::Landing => {
+                // The landing grip moves the landing and its content, and the further landings
+                // beside the content.
                 let ld = m.landing.xy() + delta;
                 set_xy(&mut m.landing, ld);
+                for r in &mut m.roots {
+                    let q = r.landing.xy() + delta;
+                    set_xy(&mut r.landing, q);
+                }
                 if let Some(t) = &mut m.text {
                     let q = t.insert.xy() + delta;
                     set_xy(&mut t.insert, q);
@@ -262,7 +259,7 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
                     set_xy(&mut b.insert, q);
                 }
             }
-        }
+        },
         EntityKind::Solid(s) | EntityKind::Trace(s) => set_xy(s.corners.get_mut(index)?, to),
         EntityKind::Face3d(f) => set_xy(f.corners.get_mut(index)?, to),
         EntityKind::PolyfaceMesh(m) => set_xy(m.vertices.get_mut(index)?, to),
@@ -497,10 +494,9 @@ pub fn grip_actions(kind: &EntityKind, index: usize) -> Vec<GripAction> {
         // A multileader's landing grip (the last) adds a leader; a leader's end grip (its
         // first point) removes that leader while another stays.
         EntityKind::MLeader(m) => {
-            let points: usize = m.leaders.iter().map(Vec::len).sum();
-            if index == points {
+            if m.grip_ref(index) == Some(cadcraft_doc::MLeaderGrip::Landing) {
                 vec![GripAction::AddLeader]
-            } else if m.leaders.len() > 1 && leader_start(m, index).is_some() {
+            } else if m.all_leaders().count() > 1 && m.leader_at_grip(index).is_some() {
                 vec![GripAction::RemoveLeader]
             } else {
                 Vec::new()
@@ -509,18 +505,6 @@ pub fn grip_actions(kind: &EntityKind, index: usize) -> Vec<GripAction> {
         EntityKind::Hatch(h) if index == 0 && !h.solid => vec![GripAction::HatchOrigin, GripAction::HatchAngle, GripAction::HatchScale],
         _ => Vec::new(),
     }
-}
-
-/// The leader whose first point (its arrow end) is grip `index` of multileader `m`.
-fn leader_start(m: &cadcraft_doc::MLeader, index: usize) -> Option<usize> {
-    let mut at = 0;
-    for (i, l) in m.leaders.iter().enumerate() {
-        if index == at && !l.is_empty() {
-            return Some(i);
-        }
-        at += l.len();
-    }
-    None
 }
 
 /// The bulges of the two segments `a`→`p` and `p`→`b` that replace segment `a`→`b` (bulge `bulge`)
@@ -657,14 +641,14 @@ pub fn grip_action(kind: &EntityKind, index: usize, action: GripAction, to: Opti
         }
         (EntityKind::MLeader(m), GripAction::AddLeader) => {
             let to = to?;
-            m.leaders.push(vec![Vec3::new(to.x, to.y, m.landing.z)]);
+            m.add_leader(Vec3::new(to.x, to.y, m.landing.z), None);
         }
         (EntityKind::MLeader(m), GripAction::RemoveLeader) => {
-            let i = leader_start(m, index)?;
-            if m.leaders.len() < 2 {
+            let i = m.leader_at_grip(index)?;
+            if m.all_leaders().count() < 2 {
                 return None;
             }
-            m.leaders.remove(i);
+            m.remove_leader(i);
         }
         (EntityKind::Hatch(h), GripAction::HatchOrigin) => h.origin = to?,
         (EntityKind::Hatch(h), GripAction::HatchAngle) => {

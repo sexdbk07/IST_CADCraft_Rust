@@ -266,27 +266,33 @@ pub(crate) fn read(tags: &[Tag]) -> MLeader {
     let p = parse(tags);
     let def = MLeaderStyle::default();
     let pos = |v: Option<f64>| v.filter(|x| *x > 0.0);
-    // Leader lines: those of the first root run to its landing; a further root's lines get
-    // their own landing as a last vertex (one landing per multileader here).
+    // Leader lines: those of the first root with a landing run to it; each further root keeps
+    // its own landing (a root without a landing point folds its lines into the main one).
     let mut leaders: Vec<Vec<Vec3>> = Vec::new();
-    for (i, r) in p.roots.iter().enumerate() {
-        for l in r.lines.iter().filter(|l| !l.is_empty()) {
-            let mut l = l.clone();
-            if i > 0
-                && let Some(land) = r.landing.get()
-            {
-                l.push(land);
+    let mut roots: Vec<cadcraft_doc::LeaderRoot> = Vec::new();
+    let mut main_seen = false;
+    for r in &p.roots {
+        let lines: Vec<Vec<Vec3>> = r.lines.iter().filter(|l| !l.is_empty()).cloned().collect();
+        if lines.is_empty() {
+            continue;
+        }
+        match r.landing.get() {
+            Some(landing) if main_seen => roots.push(cadcraft_doc::LeaderRoot { landing, leaders: lines }),
+            Some(_) => {
+                main_seen = true;
+                leaders.extend(lines);
             }
-            leaders.push(l);
+            None => leaders.extend(lines),
         }
     }
     let none = p.leader_type == Some(0);
     if none {
         leaders.clear();
+        roots.clear();
     }
     let text_location = p.text_location.get();
     let block_location = p.block_location.get();
-    let landing = p.roots.iter().find_map(|r| r.landing.get()).or(p.base.get()).or(text_location).or(block_location).unwrap_or(Vec3::ZERO);
+    let landing = p.roots.iter().filter(|r| r.lines.iter().any(|l| !l.is_empty())).find_map(|r| r.landing.get()).or_else(|| p.roots.iter().find_map(|r| r.landing.get())).or(p.base.get()).or(text_location).or(block_location).unwrap_or(Vec3::ZERO);
     let dogleg = if leaders.is_empty() || p.dogleg_on == Some(false) {
         0.0
     } else {
@@ -329,6 +335,7 @@ pub(crate) fn read(tags: &[Tag]) -> MLeader {
         }
     });
     MLeader {
+        roots,
         leaders,
         landing,
         dogleg,
@@ -548,20 +555,25 @@ pub(crate) fn entity_tags(d: &Drawing, m: &MLeader, r: &Refs) -> Vec<Tag> {
     p(&mut t, 111, Vec3::new(1.0, 0.0, 0.0));
     p(&mut t, 112, Vec3::new(0.0, 1.0, 0.0));
     i(&mut t, 297, 0);
-    if !m.leaders.is_empty() {
+    // One LEADER{ per landing: the main one, then each further root, each dogleg toward the content.
+    let mut line_no = 0i64;
+    let roots = std::iter::once((m.landing, &m.leaders)).chain(m.roots.iter().map(|r| (r.landing, &r.leaders)));
+    for (branch, (landing, lines)) in roots.filter(|(_, l)| !l.is_empty()).enumerate() {
+        let dir = if content_pt.is_some_and(|c| c.x < landing.x) { -1.0 } else { 1.0 };
         s(&mut t, 302, "LEADER{");
         i(&mut t, 290, 1);
         i(&mut t, 291, 1);
-        p(&mut t, 10, m.landing);
+        p(&mut t, 10, landing);
         p(&mut t, 11, Vec3::new(dir, 0.0, 0.0));
-        i(&mut t, 90, 0);
+        i(&mut t, 90, i64::try_from(branch).unwrap_or(i64::MAX));
         f(&mut t, 40, m.dogleg);
-        for (n, l) in m.leaders.iter().enumerate() {
+        for l in lines {
             s(&mut t, 304, "LEADER_LINE{");
             for v in l {
                 p(&mut t, 10, *v);
             }
-            i(&mut t, 91, i64::try_from(n).unwrap_or(i64::MAX));
+            i(&mut t, 91, line_no);
+            line_no += 1;
             s(&mut t, 305, "}");
         }
         i(&mut t, 271, 0);

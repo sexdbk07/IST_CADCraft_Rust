@@ -24,7 +24,10 @@ fn edit_adds_and_removes_leaders() {
     let mut s = Session::new();
     let h = text_ml(&mut s, [0.0, 0.0], [5.0, 5.0]);
     s.execute("mleaderedit", &json!({ "handle": h.hex(), "points": [[1, 9], [8, 0]] })).unwrap();
-    assert_eq!(ml(&s, h).leaders.len(), 3);
+    // (1, 9) is on the landing's side of the text; (8, 0) beyond it gets a landing there.
+    let m = ml(&s, h);
+    assert_eq!(m.all_leaders().count(), 3);
+    assert_eq!((m.leaders.len(), m.roots.len()), (2, 1));
     // Pick the leader near (8, 0): it is leader 2.
     s.execute("mleaderedit", &json!({ "handle": h.hex(), "mode": "remove", "points": [[7.5, 0.5]] })).unwrap();
     let m = ml(&s, h);
@@ -128,6 +131,7 @@ mod units {
 
     fn unit_ml(arrow: [f64; 2], land: [f64; 2]) -> MLeader {
         MLeader {
+            roots: Vec::new(),
             leaders: vec![vec![Vec3::new(arrow[0], arrow[1], 0.0)]],
             landing: Vec3::new(land[0], land[1], 0.0),
             dogleg: 0.0,
@@ -141,6 +145,7 @@ mod units {
 
     fn no_leader(land: [f64; 2]) -> MLeader {
         MLeader {
+            roots: Vec::new(),
             leaders: vec![],
             landing: Vec3::new(land[0], land[1], 0.0),
             dogleg: 0.0,
@@ -204,4 +209,38 @@ mod units {
         assert_eq!(d[1].0, Handle(2));
         assert!((d[1].1.x - 2.0).abs() < 1e-9 && (d[1].1.y - 4.0).abs() < 1e-9);
     }
+}
+
+#[test]
+fn leaders_beyond_the_content_get_a_landing_on_its_other_side() {
+    let mut s = Session::new();
+    // The arrow is down and left: the landing is left of the text.
+    let h = text_ml(&mut s, [0.0, 0.0], [5.0, 5.0]);
+    let m0 = ml(&s, h);
+    let text_x = m0.text.as_ref().unwrap().insert.x;
+    s.execute("mleaderedit", &json!({ "handle": h.hex(), "points": [[20, 0], [22, 9], [-4, 1]] })).unwrap();
+    let m = ml(&s, h);
+    assert_eq!(m.leaders.len(), 2, "(-4, 1) runs to the main landing");
+    assert_eq!(m.roots.len(), 1, "both right-hand arrows share one landing");
+    let r = &m.roots[0];
+    assert_eq!(r.leaders.len(), 2);
+    assert!(r.landing.x > text_x && r.landing.x > m.landing.x, "the other landing is right of the text");
+    assert!((r.landing.y - m.landing.y).abs() < 1e-9, "level with the main landing");
+    // Each leader is drawn to its own landing.
+    let paths = m.leader_paths();
+    assert_eq!(paths.len(), 4);
+    assert!(paths.iter().filter(|p| p.last().is_some_and(|q| q.near(r.landing.xy(), 1e-9))).count() == 2);
+    // The landing grip moves the content and both landings together.
+    let k = EntityKind::MLeader(m.clone());
+    let landing_grip = m.grip_points().iter().position(|g| g.near(m.landing.xy(), 1e-12)).unwrap();
+    let Some(EntityKind::MLeader(mv)) = crate::grips::stretch_grip(&k, landing_grip, Vec2::new(m.landing.x, m.landing.y + 3.0)) else {
+        panic!("the landing grip stretches")
+    };
+    assert!((mv.roots[0].landing.y - r.landing.y - 3.0).abs() < 1e-9, "the other landing follows");
+    assert!(mv.roots[0].leaders == r.leaders, "arrowheads stay");
+    // Removing both right-hand leaders takes their landing away.
+    s.execute("mleaderedit", &json!({ "handle": h.hex(), "mode": "remove", "index": [2, 3] })).unwrap();
+    let m = ml(&s, h);
+    assert!(m.roots.is_empty(), "{m:?}");
+    assert_eq!(m.all_leaders().count(), 2);
 }

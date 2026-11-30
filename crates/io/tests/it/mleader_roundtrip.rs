@@ -18,6 +18,7 @@ fn mleaders(d: &Drawing) -> Vec<&MLeader> {
 
 fn text_mleader() -> MLeader {
     MLeader {
+        roots: Vec::new(),
         leaders: vec![vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0)], vec![Vec3::new(1.0, -2.0, 0.0)]],
         landing: Vec3::new(5.0, 4.0, 0.0),
         dogleg: 0.75,
@@ -74,6 +75,22 @@ fn text_multileader_survives_as_multileader() {
 }
 
 #[test]
+fn mleader_roots_survive_as_landings_of_their_own() {
+    let mut d = Drawing::new_metric();
+    d.text_styles.push(TextStyle { name: "Notes".into(), ..TextStyle::default() });
+    d.mleader_styles.push(MLeaderStyle { name: "Callout".into(), arrow_size: 0.3, ..MLeaderStyle::default() });
+    let mut m = text_mleader();
+    // A second landing right of the text, with two leaders of its own.
+    m.roots.push(LeaderRoot { landing: Vec3::new(12.0, 4.0, 0.0), leaders: vec![vec![Vec3::new(15.0, 0.0, 0.0)], vec![Vec3::new(16.0, 7.0, 0.0)]] });
+    d.add(&Space::Model, Common { layer: "0".into(), ..Common::default() }, EntityKind::MLeader(m.clone())).unwrap();
+    let (text, back) = roundtrip(&d);
+    assert_eq!(text.matches("LEADER{").count(), 2, "one LEADER{{ per landing");
+    let got = mleaders(&back);
+    assert_eq!(got.len(), 1);
+    assert_eq!(*got[0], m, "both landings and their leaders come back");
+}
+
+#[test]
 fn spline_leader_with_block_content_and_attributes() {
     let mut d = Drawing::new_metric();
     let mut blk = Block::new("BUBBLE");
@@ -124,6 +141,7 @@ fn spline_leader_with_block_content_and_attributes() {
         modes: Default::default(),
     });
     let m = MLeader {
+        roots: Vec::new(),
         leaders: vec![vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 5.0, 0.0), Vec3::new(8.0, 4.0, 0.0)]],
         landing: Vec3::new(10.0, 3.0, 0.0),
         dogleg: 1.0,

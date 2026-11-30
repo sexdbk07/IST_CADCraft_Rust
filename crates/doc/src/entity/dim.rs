@@ -285,17 +285,192 @@ pub struct MLeader {
     /// Block content in place of the text: a block reference placed at the landing.
     #[serde(default)]
     pub block: Option<Insert>,
+    /// Further leader roots: leaders that meet the content at a landing of their own (on the
+    /// other side of the text, say), each with a dogleg toward the content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<LeaderRoot>,
+}
+
+/// A further landing of a multileader and the leaders that run to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaderRoot {
+    pub landing: Vec3,
+    pub leaders: Vec<Vec<Vec3>>,
+}
+
+/// What grip `index` of a multileader is (see [`MLeader::grip_ref`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MLeaderGrip {
+    /// Vertex `v` of leader `l` of the main landing.
+    Point(usize, usize),
+    /// The main landing (it carries the content).
+    Landing,
+    /// Vertex `v` of leader `l` of further root `r`.
+    RootPoint(usize, usize, usize),
+    /// The landing of further root `r`.
+    RootLanding(usize),
 }
 
 impl MLeader {
-    /// Each leader line as drawn: through its points to the landing, smoothed for spline leaders.
+    /// Each leader line as drawn: through its points to its landing, smoothed for spline leaders.
+    /// The main landing's leaders come first, then each further root's.
     pub fn leader_paths(&self) -> Vec<Vec<Vec2>> {
+        let path = |l: &Vec<Vec3>, land: Vec3| {
+            let pts: Vec<Vec2> = l.iter().map(|v| v.xy()).chain(std::iter::once(land.xy())).collect();
+            if self.spline && pts.len() > 2 { GSpline::from_fit_points(&pts).tessellate(1e-3) } else { pts }
+        };
         self.leaders
             .iter()
-            .map(|l| {
-                let pts: Vec<Vec2> = l.iter().map(|v| v.xy()).chain(std::iter::once(self.landing.xy())).collect();
-                if self.spline && pts.len() > 2 { GSpline::from_fit_points(&pts).tessellate(1e-3) } else { pts }
-            })
+            .map(|l| path(l, self.landing))
+            .chain(self.roots.iter().flat_map(|r| r.leaders.iter().map(move |l| path(l, r.landing))))
             .collect()
+    }
+
+    /// Every leader (the main landing's, then each further root's), arrow end first.
+    pub fn all_leaders(&self) -> impl Iterator<Item = &Vec<Vec3>> + '_ {
+        self.leaders.iter().chain(self.roots.iter().flat_map(|r| r.leaders.iter()))
+    }
+
+    /// Every leader point and landing, mutable (for transforms).
+    pub fn points_mut(&mut self) -> impl Iterator<Item = &mut Vec3> + '_ {
+        self.leaders
+            .iter_mut()
+            .flatten()
+            .chain(std::iter::once(&mut self.landing))
+            .chain(self.roots.iter_mut().flat_map(|r| r.leaders.iter_mut().flatten().chain(std::iter::once(&mut r.landing))))
+    }
+
+    /// The landing each leader runs to, by [`all_leaders`](Self::all_leaders) index.
+    pub fn landing_of(&self, leader: usize) -> Option<Vec3> {
+        let mut i = leader;
+        if i < self.leaders.len() {
+            return Some(self.landing);
+        }
+        i -= self.leaders.len();
+        for r in &self.roots {
+            if i < r.leaders.len() {
+                return Some(r.landing);
+            }
+            i -= r.leaders.len();
+        }
+        None
+    }
+
+    /// Remove leader `i` (by [`all_leaders`](Self::all_leaders) index); a further root left with
+    /// no leader goes too. False when there is no such leader.
+    pub fn remove_leader(&mut self, i: usize) -> bool {
+        if i < self.leaders.len() {
+            self.leaders.remove(i);
+            // The main landing keeps the content: with no leader of its own left, a further
+            // root's landing takes its place.
+            if self.leaders.is_empty() && !self.roots.is_empty() {
+                let r = self.roots.remove(0);
+                self.landing = r.landing;
+                self.leaders = r.leaders;
+            }
+            return true;
+        }
+        let mut j = i - self.leaders.len();
+        for k in 0..self.roots.len() {
+            let n = self.roots[k].leaders.len();
+            if j < n {
+                self.roots[k].leaders.remove(j);
+                if self.roots[k].leaders.is_empty() {
+                    self.roots.remove(k);
+                }
+                return true;
+            }
+            j -= n;
+        }
+        false
+    }
+
+    /// The grips in order: the main landing's leader points, the main landing, then each further
+    /// root's leader points and its landing.
+    pub fn grip_points(&self) -> Vec<Vec2> {
+        let mut out: Vec<Vec2> = self.leaders.iter().flatten().map(|v| v.xy()).collect();
+        out.push(self.landing.xy());
+        for r in &self.roots {
+            out.extend(r.leaders.iter().flatten().map(|v| v.xy()));
+            out.push(r.landing.xy());
+        }
+        out
+    }
+
+    /// What grip `index` of [`grip_points`](Self::grip_points) is.
+    pub fn grip_ref(&self, index: usize) -> Option<MLeaderGrip> {
+        let mut at = 0usize;
+        for (l, pts) in self.leaders.iter().enumerate() {
+            if index < at + pts.len() {
+                return Some(MLeaderGrip::Point(l, index - at));
+            }
+            at += pts.len();
+        }
+        if index == at {
+            return Some(MLeaderGrip::Landing);
+        }
+        at += 1;
+        for (r, root) in self.roots.iter().enumerate() {
+            for (l, pts) in root.leaders.iter().enumerate() {
+                if index < at + pts.len() {
+                    return Some(MLeaderGrip::RootPoint(r, l, index - at));
+                }
+                at += pts.len();
+            }
+            if index == at {
+                return Some(MLeaderGrip::RootLanding(r));
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// The content's box as far as the multileader alone tells: the text's approximate box, or
+    /// the block's insertion point. `None` without content.
+    pub fn content_box(&self) -> Option<cadcraft_geom::Bounds2> {
+        if let Some(t) = &self.text {
+            if crate::extents::blank(&t.contents) {
+                return Some(cadcraft_geom::Bounds2::from_points([t.insert.xy()]));
+            }
+            return Some(crate::extents::mtext_box(t));
+        }
+        self.block.as_ref().map(|b| cadcraft_geom::Bounds2::from_points([b.insert.xy()]))
+    }
+
+    /// Add a leader from `arrow`. An arrow beyond the content from the main landing gets a landing
+    /// on that side (a further root, mirrored from the main landing across `content`, the content's
+    /// box; the multileader's own estimate when `None`); otherwise the leader runs to the main
+    /// landing.
+    pub fn add_leader(&mut self, arrow: Vec3, content: Option<cadcraft_geom::Bounds2>) {
+        let b = content.filter(|b| b.min.is_finite() && b.max.is_finite() && b.min.x <= b.max.x).or_else(|| self.content_box());
+        let Some(b) = b.filter(|_| !self.leaders.is_empty()) else {
+            self.leaders.push(vec![arrow]);
+            return;
+        };
+        let c = b.center();
+        // The side of the content the main landing is on: -1 left, +1 right.
+        let side = if self.landing.x <= c.x { -1.0 } else { 1.0 };
+        if (arrow.x - c.x) * side >= 0.0 {
+            self.leaders.push(vec![arrow]);
+            return;
+        }
+        if let Some(r) = self.roots.iter_mut().find(|r| (r.landing.x - c.x) * side < 0.0) {
+            r.leaders.push(vec![arrow]);
+            return;
+        }
+        let (near, far) = if side < 0.0 { (b.min.x, b.max.x) } else { (b.max.x, b.min.x) };
+        let off = (near - self.landing.x).abs();
+        let landing = Vec3::new(far - side * off, self.landing.y, self.landing.z);
+        self.roots.push(LeaderRoot { landing, leaders: vec![vec![arrow]] });
+    }
+
+    /// The [`all_leaders`](Self::all_leaders) index of the leader whose arrow end is grip `index`.
+    pub fn leader_at_grip(&self, index: usize) -> Option<usize> {
+        match self.grip_ref(index)? {
+            MLeaderGrip::Point(l, 0) => Some(l),
+            MLeaderGrip::RootPoint(r, l, 0) => Some(self.leaders.len() + self.roots.iter().take(r).map(|x| x.leaders.len()).sum::<usize>() + l),
+            _ => None,
+        }
     }
 }

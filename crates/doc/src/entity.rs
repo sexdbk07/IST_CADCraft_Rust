@@ -50,7 +50,7 @@ mod wipeout;
 pub use block::{Attrib, AttribModes, AttribProps, Insert, MultilineAttrib, mtext_literal};
 pub use common::{Common, Handle, Lineweight, RawTag, Transparency};
 pub use curves::{Arc, Circle, Ellipse, Face3d, Line, LwPolyline, Point, PolyfaceMesh, Polyline3d, RayLine, Solid};
-pub use dim::{AssocSnap, DimAssoc, DimBreak, DimKind, DimMarks, Dimension, Inspection, JoggedRadius, Leader, MLeader};
+pub use dim::{AssocSnap, DimAssoc, DimBreak, DimKind, DimMarks, Dimension, Inspection, JoggedRadius, Leader, LeaderRoot, MLeader, MLeaderGrip};
 pub use fill::{Gradient, Hatch, HatchLoop};
 pub use layout::{Image, Table, TableCell, Viewport};
 pub use proxy::{ProxyTables, proxy_entities};
@@ -263,8 +263,7 @@ impl EntityKind {
             EntityKind::Dimension(d) => vec![Prim::Point(d.defpt.xy())],
             EntityKind::MLine(m) => m.segments().into_iter().map(Prim::Seg).collect(),
             EntityKind::MLeader(m) => m
-                .leaders
-                .iter()
+                .all_leaders()
                 .flat_map(|l| l.windows(2).filter_map(|w| Some(Prim::Seg(Segment::Line(GLine::new(w.first()?.xy(), w.get(1)?.xy()))))))
                 .chain(m.block.iter().map(|b| Prim::Point(b.insert.xy())))
                 .collect(),
@@ -412,10 +411,7 @@ impl EntityKind {
             }
             EntityKind::Leader(l) => l.vertices.iter_mut().for_each(t3),
             EntityKind::MLeader(ml) => {
-                for l in &mut ml.leaders {
-                    l.iter_mut().for_each(t3);
-                }
-                t3(&mut ml.landing);
+                ml.points_mut().for_each(t3);
                 if let Some(t) = &mut ml.text {
                     t3(&mut t.insert);
                     t.height *= s;
@@ -555,8 +551,7 @@ impl EntityKind {
             EntityKind::MLine(ml) => ml.vertices.iter_mut().for_each(|v| z(&mut v.p)),
             EntityKind::Leader(l) => l.vertices.iter_mut().for_each(z),
             EntityKind::MLeader(ml) => {
-                ml.leaders.iter_mut().flatten().for_each(z);
-                z(&mut ml.landing);
+                ml.points_mut().for_each(z);
                 if let Some(t) = &mut ml.text {
                     z(&mut t.insert);
                 }
@@ -632,7 +627,7 @@ impl EntityKind {
             EntityKind::Dimension(d) => [d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.text_mid.xy()].into_iter().chain(d.arrow_grips().into_iter().map(|g| g.0)).collect(),
             EntityKind::MLine(m) => m.points(),
             EntityKind::Leader(l) => l.vertices.iter().map(|v| v.xy()).collect(),
-            EntityKind::MLeader(m) => m.leaders.iter().flat_map(|l| l.iter().map(|v| v.xy())).chain(std::iter::once(m.landing.xy())).collect(),
+            EntityKind::MLeader(m) => m.grip_points(),
             EntityKind::Hatch(h) => {
                 let b = Bounds2::from_points(h.loops.iter().flat_map(|l| l.vertices.iter().map(|v| v.p)));
                 vec![b.center()]

@@ -359,12 +359,12 @@ fn constant_box(a: &crate::Attrib, upright: bool) -> Bounds2 {
 }
 
 /// A text that draws no glyph (empty, or only blanks and non-breaking spaces) takes no room.
-fn blank(s: &str) -> bool {
+pub(crate) fn blank(s: &str) -> bool {
     s.replace("\\~", " ").chars().all(char::is_whitespace)
 }
 
 /// Approximate box of an MTEXT, from its attachment point, width and line count.
-fn mtext_box(t: &crate::MText) -> Bounds2 {
+pub(crate) fn mtext_box(t: &crate::MText) -> Bounds2 {
     let lines = t.contents.split("\\P").count().max(1);
     let longest = t.contents.split("\\P").map(|l| l.chars().count()).max().unwrap_or(1);
     let estimate = t.height * 0.8 * longest as f64;
@@ -558,7 +558,7 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
             b
         }
         EntityKind::MLeader(m) => {
-            let mut b = Bounds2::from_points(m.leaders.iter().flatten().map(|v| v.xy()).chain(std::iter::once(m.landing.xy())));
+            let mut b = Bounds2::from_points(m.grip_points());
             if let Some(t) = &m.text {
                 b.add(t.insert.xy());
                 if !blank(&t.contents) {
@@ -766,6 +766,7 @@ mod tests {
             columns: None,
         };
         let ml = crate::MLeader {
+            roots: Vec::new(),
             leaders: vec![vec![Vec3::new(0.0, 0.0, 0.0)]],
             landing: Vec3::new(25.0, 0.0, 0.0),
             dogleg: 0.45,

@@ -1,7 +1,9 @@
 //! MLEADEREDIT (add / remove leaders), MLEADERALIGN and MLEADERCOLLECT.
 //!
-//! The model has one landing per multileader: its leaders are polylines from an arrowhead to that
-//! landing, so "add leader" pushes one more arrowhead polyline and "remove leader" drops one.
+//! A multileader's leaders are polylines from an arrowhead to a landing: the main landing (which
+//! carries the content) or, for leaders added beyond the content, a landing on the content's other
+//! side. "Add leader" pushes one more arrowhead polyline to the landing on its side and "remove
+//! leader" drops one (leaders are numbered the main landing's first, then the other landing's).
 
 use cadcraft_doc::{Entity, EntityKind, Handle, Insert, MLeader};
 use cadcraft_geom::{Vec2, Vec3};
@@ -80,8 +82,9 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 /// The leader of `m` nearest `p`.
 fn nearest_leader(m: &MLeader, p: Vec2) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
-    for (i, l) in m.leaders.iter().enumerate() {
-        let pts: Vec<Vec2> = l.iter().map(|v| v.xy()).chain(std::iter::once(m.landing.xy())).collect();
+    for (i, l) in m.all_leaders().enumerate() {
+        let land = m.landing_of(i)?;
+        let pts: Vec<Vec2> = l.iter().map(|v| v.xy()).chain(std::iter::once(land.xy())).collect();
         let d = pts.windows(2).filter_map(|w| Some(seg_dist(p, *w.first()?, *w.get(1)?))).fold(f64::INFINITY, f64::min);
         if d.is_finite() && best.is_none_or(|(_, bd)| d < bd) {
             best = Some((i, d));
@@ -92,14 +95,31 @@ fn nearest_leader(m: &MLeader, p: Vec2) -> Option<usize> {
 
 // ---------------------------------------------------------------- MLEADEREDIT
 
+/// The box of a multileader's content (its text as drawn, or its block), for placing a landing on
+/// the content's other side.
+fn content_box(s: &Session, m: &MLeader) -> Option<cadcraft_geom::Bounds2> {
+    let d = s.doc().ok()?;
+    let kind = match (&m.text, &m.block) {
+        (Some(t), _) => EntityKind::MText(t.clone()),
+        (None, Some(b)) => EntityKind::Insert(b.clone()),
+        _ => return None,
+    };
+    let e = Entity { handle: Handle(0), common: Default::default(), kind };
+    let b = cadcraft_doc::entity_bounds(d, &e, 0);
+    (b.min.is_finite() && b.max.is_finite() && b.min.x <= b.max.x).then_some(b).or_else(|| m.content_box())
+}
+
 fn add_leaders(s: &mut Session, h: Handle, pts: &[Vec2]) -> Result<()> {
-    get_mleader(s, h).ok_or_else(|| bad("mleaderedit", "`handle` is not a multileader"))?;
+    let m = get_mleader(s, h).ok_or_else(|| bad("mleaderedit", "`handle` is not a multileader"))?;
     if locked(s, h) {
         return Err(bad("mleaderedit", "the multileader is on a locked layer"));
     }
+    let content = content_box(s, &m);
     s.doc_mut()?.modify_entity(h, |e| {
         if let EntityKind::MLeader(m) = &mut e.kind {
-            m.leaders.extend(pts.iter().map(|p| vec![v3(*p)]));
+            for p in pts {
+                m.add_leader(v3(*p), content);
+            }
         }
     })?;
     Ok(())
@@ -110,8 +130,9 @@ fn remove_leaders(s: &mut Session, h: Handle, idx: &[usize]) -> Result<()> {
     if locked(s, h) {
         return Err(bad("mleaderedit", "the multileader is on a locked layer"));
     }
-    if let Some(i) = idx.iter().find(|i| **i >= m.leaders.len()) {
-        return Err(bad("mleaderedit", format!("no leader {i} (the multileader has {})", m.leaders.len())));
+    let count = m.all_leaders().count();
+    if let Some(i) = idx.iter().find(|i| **i >= count) {
+        return Err(bad("mleaderedit", format!("no leader {i} (the multileader has {count})")));
     }
     s.doc_mut()?.modify_entity(h, |e| {
         if let EntityKind::MLeader(m) = &mut e.kind {
@@ -119,9 +140,7 @@ fn remove_leaders(s: &mut Session, h: Handle, idx: &[usize]) -> Result<()> {
             sorted.sort_unstable();
             sorted.dedup();
             for i in sorted.into_iter().rev() {
-                if i < m.leaders.len() {
-                    m.leaders.remove(i);
-                }
+                m.remove_leader(i);
             }
         }
     })?;
@@ -271,6 +290,7 @@ impl Interactive for EditM {
 fn shift_content(m: &mut MLeader, d: Vec2) {
     let mv = |v: &mut Vec3| *v = Vec3::new(v.x + d.x, v.y + d.y, v.z);
     mv(&mut m.landing);
+    m.roots.iter_mut().for_each(|r| mv(&mut r.landing));
     if let Some(t) = &mut m.text {
         mv(&mut t.insert);
     }
@@ -660,7 +680,8 @@ fn collect(s: &mut Session, hs: &[Handle], at: Vec2, layout: Layout, spacing: Op
     }
     let (first_h, first) = items[0].clone();
     let mut merged = first;
-    merged.leaders = items.iter().flat_map(|(_, m)| m.leaders.iter().cloned()).collect();
+    merged.leaders = items.iter().flat_map(|(_, m)| m.all_leaders().cloned()).collect();
+    merged.roots.clear();
     merged.landing = Vec3::new(at.x, at.y, merged.landing.z);
     merged.dogleg = 0.0;
     merged.text = None;
