@@ -65,6 +65,8 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       # Built through the Visual Studio solution, so the .sln / Makefile project stays working.
       - name: MSBuild IST_CADCraft.sln (Release|x64)
+        env:
+          IST_BUILD_ID: ${{ github.sha }}
         run: msbuild IST_CADCraft.sln /p:Configuration=Release /p:Platform=x64 /m /nologo
       - uses: actions/upload-artifact@v4
         with:

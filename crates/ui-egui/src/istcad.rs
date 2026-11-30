@@ -30,7 +30,20 @@ use crate::theme::Tokens;
 /// Product name shown in the title bar and window captions.
 pub const PRODUCT: &str = "IST_CADCraft";
 /// IST_CADCraft's own version (the CADCraft core version is `CARGO_PKG_VERSION`).
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
+
+/// The build: the first 7 characters of `IST_BUILD_ID` (CI sets it to the commit), or nothing.
+pub fn build_id() -> Option<&'static str> {
+    option_env!("IST_BUILD_ID").map(str::trim).filter(|s| !s.is_empty()).map(|s| s.get(..7).unwrap_or(s))
+}
+
+/// The version as shown: "1.1.0" or "1.1.0 (de0bcf6)".
+pub fn version_text() -> String {
+    match build_id() {
+        Some(b) => format!("{VERSION} ({b})"),
+        None => VERSION.to_string(),
+    }
+}
 
 /// Row heights, in points (iStCAD's grid rows).
 const TITLE_H: f32 = 40.0;
@@ -370,12 +383,12 @@ fn paint_logo(p: &egui::Painter, rect: Rect, _t: Tokens) {
     p.circle_filled(m(88.0, 116.0), 11.0 * 0.82 * s, Color32::from_rgb(0xff, 0xe2, 0xa6));
 }
 
-/// "IST_CADCraft" (14 pt) and " v1.0.0" (9 pt, `#A7AEB8`): centred on the bar `bar`, kept
+/// "IST_CADCraft" (14 pt) and " v1.1.0 (build)" (9 pt, `#A7AEB8`): centred on the bar `bar`, kept
 /// within `gap` (between the menus and the search box); left out when the gap is too narrow.
 fn paint_title(ui: &egui::Ui, gap: Rect, bar: Rect, t: Tokens) {
     let p = ui.painter();
     let name = p.layout_no_wrap(PRODUCT.to_string(), FontId::proportional(14.0), t.text);
-    let ver = p.layout_no_wrap(format!(" v{VERSION}"), FontId::proportional(9.0), t.canvas_ink);
+    let ver = p.layout_no_wrap(format!(" v{}", version_text()), FontId::proportional(9.0), t.canvas_ink);
     let (nw, vw, nh) = (name.size().x, ver.size().x, name.size().y);
     if gap.width() < nw + vw {
         return;

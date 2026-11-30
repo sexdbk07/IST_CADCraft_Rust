@@ -707,6 +707,17 @@ fn main() -> eframe::Result {
                 app.frame_cap = Some(cadcraft_ui_egui::gpu::FrameCap::new(240));
             }
             if let Some(rs) = &cc.wgpu_render_state {
+                // The graphics card in use goes in the log, so a slow canvas can be told apart
+                // from a software renderer (Remote Desktop, a missing driver).
+                let info = rs.adapter.get_info();
+                log::info!("graphics: {} ({:?}, {:?}, driver {} {})", info.name, info.device_type, info.backend, info.driver, info.driver_info);
+                if info.device_type == eframe::wgpu::DeviceType::Cpu {
+                    log::warn!("graphics: software rendering, the canvas will be slow");
+                    app.session.echo(format!(
+                        "Graphics: drawing in software ({}), so zoom and pan are slow. Update the graphics driver, or run on the computer itself rather than through Remote Desktop.",
+                        info.name
+                    ));
+                }
                 app.set_wgpu(rs, eframe::egui_wgpu::depth_format_from_bits(0, stencil));
             }
             if let Some(port) = control_port {

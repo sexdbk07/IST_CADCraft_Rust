@@ -364,7 +364,7 @@ fn about(ctx: &egui::Context, open: &mut bool) {
                 _ => {
                     // The channel name, so a Nightly bug report names the channel it came from.
                     ui.heading(crate::os_window::drawn_name());
-                    ui.label(crate::tf!("Version {version}", version = crate::istcad::VERSION));
+                    ui.label(crate::tf!("Version {version}", version = crate::istcad::version_text()));
                     ui.label(crate::tl!("Computer-aided design and drafting by iSt Solutions, with the iStCAD interface."));
                     ui.add_space(6.0);
                     // Plain-text credit, as CADCraft's brand terms allow for derived works.
