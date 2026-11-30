@@ -122,6 +122,7 @@ mod oops_command;
 mod options_profile;
 mod overkill;
 mod parallel_display_list;
+mod path_array;
 mod pedit_multiple;
 mod pedit_splinedit;
 mod pick_text;

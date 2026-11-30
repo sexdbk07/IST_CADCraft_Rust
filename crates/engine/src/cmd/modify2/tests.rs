@@ -646,6 +646,20 @@ fn arraypath_json_and_command_line() {
     s.cmdline("").unwrap();
     s.cmdline("5,0 3").unwrap();
     assert!(s.running.is_none(), "{}", s.prompt_text());
+    // ARRAYASSOCIATIVITY is on: the line and one associative array of 3 items.
+    let d = s.doc().unwrap();
+    assert_eq!(d.model.len(), 2);
+    let arr = d.model.iter().find_map(|e| d.array_params(e)).expect("an associative array");
+    assert_eq!(arr.item_count(), 3);
+
+    // With ARRAYASSOCIATIVITY off the command makes copies.
+    let mut s = Session::new();
+    s.execute("setvar", &json!({"name": "ARRAYASSOCIATIVITY", "value": 0})).unwrap();
+    s.execute("circle", &json!({"center": [0, 1], "radius": 0.25})).unwrap();
+    s.execute("line", &json!({"points": [[0, 0], [10, 0]]})).unwrap();
+    s.cmdline("arraypath 0.25,1").unwrap();
+    s.cmdline("").unwrap();
+    s.cmdline("5,0 3").unwrap();
     assert_eq!(s.doc().unwrap().model.len(), 4);
 }
 

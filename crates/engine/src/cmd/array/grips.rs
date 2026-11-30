@@ -74,6 +74,7 @@ pub fn array_grips(d: &Drawing, h: Handle) -> Vec<ArrayGrip> {
                 out.push(g(ArrayGripKind::Rows, v * (r.row_spacing * f64::from(r.rows - 1)), v));
             }
         }
+        ArrayKind::Path(_) => {}
         ArrayKind::Polar(_) => {
             let items = p.items().unwrap_or_default();
             let ring: Vec<_> = items.iter().filter(|it| it.j == 0 && it.level == 0).collect();

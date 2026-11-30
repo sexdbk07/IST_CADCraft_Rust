@@ -4,8 +4,14 @@ use super::{
 };
 
 // =====================================================================================
-// ARRAYPATH (non-associative copies along a curve)
+// ARRAYPATH (copies along a curve, or an associative path array that follows the curve)
 // =====================================================================================
+
+/// What ARRAYPATH made: separate copies, or one associative array.
+pub(crate) enum PathResult {
+    Copies(Vec<Handle>),
+    Array(Handle, usize),
+}
 
 pub(crate) fn arraypath(
     s: &mut Session,
@@ -14,7 +20,8 @@ pub(crate) fn arraypath(
     count: Option<usize>,
     spacing: Option<f64>,
     align: bool,
-) -> Result<Vec<Handle>> {
+    assoc: bool,
+) -> Result<PathResult> {
     let pk = curves::entity(s, path)?.kind;
     let c = Chain::of(&pk).ok_or_else(|| other("Select a line, arc, circle, polyline, ellipse or spline as the path."))?;
     let l = c.len();
@@ -36,7 +43,24 @@ pub(crate) fn arraypath(
     crate::cmd::array::check_size(s, n as u64, objs.len())?;
     // Segment end lengths once: each sample is then a binary search, not a scan from the start.
     let ends = c.end_lengths();
-    let Some((p0, t0)) = c.at_length_in(&ends, 0.0) else { return Ok(Vec::new()) };
+    let Some((p0, t0)) = c.at_length_in(&ends, 0.0) else { return Ok(PathResult::Copies(Vec::new())) };
+    if assoc {
+        // The array keeps the path (in its block's coordinates, the base point at the path's
+        // start) and the path object's handle, so it follows when the path changes.
+        let kind = cadcraft_doc::ArrayKind::Path(cadcraft_doc::PathArray {
+            path: crate::cmd::array::path_vertices(&c, p0),
+            closed: c.closed,
+            items: u32::try_from(n).unwrap_or(u32::MAX),
+            spacing: step,
+            align,
+            base_angle: t0.angle(),
+            divide: spacing.is_none_or(|sp| !(sp.is_finite() && sp > 0.0)),
+            path_handle: Some(path.hex()),
+        });
+        let params = cadcraft_doc::ArrayParams { source: "*".into(), kind, levels: 1, level_spacing: 0.0, replaced: Vec::new(), editing: None };
+        let h = crate::cmd::array::make_assoc(s, &objs, p0, params)?;
+        return Ok(PathResult::Array(h, n));
+    }
     let mut mats = Vec::new();
     for i in 1..n {
         let Some((p, t)) = c.at_length_in(&ends, step * i as f64) else { continue };
@@ -55,7 +79,7 @@ pub(crate) fn arraypath(
     for m in &mats {
         out.extend(crate::cmd::modify::transform_entities(s, &objs, m, true)?);
     }
-    Ok(out)
+    Ok(PathResult::Copies(out))
 }
 
 pub(super) fn run_arraypath(s: &mut Session, p: &Value) -> Result<Value> {
@@ -63,8 +87,12 @@ pub(super) fn run_arraypath(s: &mut Session, p: &Value) -> Result<Value> {
     let path = curves::handle_param(p, "path").ok_or_else(|| bad("arraypath", "`path` (handle) is required"))?;
     let count = p.get("count").and_then(Value::as_u64).map(|n| usize::try_from(n).unwrap_or(usize::MAX));
     let spacing = p.get("spacing").and_then(Value::as_f64);
-    let r = arraypath(s, &hs, path, count, spacing, bool_or(p, "align", true))?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+    // The JSON form makes copies unless asked for an associative array (the interactive command
+    // follows ARRAYASSOCIATIVITY).
+    match arraypath(s, &hs, path, count, spacing, bool_or(p, "align", true), bool_or(p, "associative", false))? {
+        PathResult::Copies(r) => Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>() })),
+        PathResult::Array(h, n) => Ok(json!({ "handle": h.hex(), "items": n, "associative": true })),
+    }
 }
 
 #[derive(Default)]
@@ -124,9 +152,10 @@ impl Interactive for PathArrayM {
                     Input::Text(t) => number(t).filter(|n| *n >= 1.0).ok_or_else(|| other("Requires a count of 1 or more."))? as usize,
                     _ => 6,
                 };
-                arraypath(s, &self.objs, path, Some(n), None, true)?;
+                let assoc = crate::cmd::array::assoc_default(s);
+                arraypath(s, &self.objs, path, Some(n), None, true, assoc)?;
                 s.set_selection(Vec::new());
-                s.echo(format!("Type = Path  Associative = No ({n} items)"));
+                s.echo(format!("Type = Path  Associative = {} ({n} items)", if assoc { "Yes" } else { "No" }));
                 Ok(Step::Done)
             }
             (None, Input::Enter) => Ok(Step::Cancel),

@@ -78,7 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(SelOp::new(SelKind::Flatten)))),
         CommandSpec::new("arraypath", "Path Array", run_arraypath)
             .menu(&["Modify", "Array", "Path Array"])
-            .params("{handles?, path (handle), count? (default 6) | spacing?, align?: bool (default true)}")
+            .params("{handles?, path (handle), count? (default 6; the items divide the path) | spacing? (measure), align?: bool (default true), associative?: bool (default false: copies; the interactive command follows ARRAYASSOCIATIVITY)} → {handles (copies)} | {handle (the array, which follows the path), items, associative}")
             .interactive(|_| Ok(Box::new(PathArrayM::default()))),
         CommandSpec::new("textedit", "Edit Text...", run_textedit)
             .menu(&["Modify", "Object", "Edit Text..."])

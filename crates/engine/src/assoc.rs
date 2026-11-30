@@ -407,6 +407,7 @@ pub fn after_command(s: &mut crate::Session, before: Option<&Arc<Drawing>>, uid:
         && !Arc::ptr_eq(before, &st.doc)
     {
         update(&mut st.doc, before);
+        crate::cmd::follow_path_arrays(&mut st.doc, before);
         notes = crate::cmd::hatch::refill_associative(&mut st.doc, before);
         crate::cmd::refresh_dim_breaks(&mut st.doc, before);
     }

@@ -95,7 +95,7 @@ fn refers_to(d: &Drawing, e: &Entity, names: &[&str]) -> bool {
 
 /// Remove the anonymous blocks among `names` that nothing refers to any more (in order, so a
 /// source block goes after the array block that used it).
-fn drop_unused(d: &mut Drawing, names: &[String]) {
+pub(super) fn drop_unused(d: &mut Drawing, names: &[String]) {
     for n in names {
         if !n.starts_with('*') || d.block(n).is_none() {
             continue;
@@ -145,6 +145,73 @@ fn rebuild(s: &mut Session, h: Handle, p: ArrayParams, insert: Option<Vec2>) -> 
     gone.extend(old.replaced.into_iter().map(|r| r.block));
     drop_unused(d, &gone);
     Ok(())
+}
+
+/// Associative path arrays follow their path: after a command that changed a path object, each
+/// array made along it takes the path's new shape (in the array block's coordinates) and its items
+/// are placed again — spread over the new length with Divide, else at the same spacing (items past
+/// an open path's end are dropped). A path that was erased or is no longer a curve leaves the
+/// array as it is.
+pub(crate) fn follow_paths(after: &mut Arc<Drawing>, before: &Drawing) {
+    let d: &Drawing = after;
+    let mut todo: Vec<(Handle, String, ArrayParams)> = Vec::new();
+    let spaces = std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities));
+    for e in spaces.flat_map(|sp| sp.iter()) {
+        let EntityKind::Insert(ins) = &e.kind else { continue };
+        let Some(blk) = d.block(&ins.block) else { continue };
+        let Some(p) = &blk.array else { continue };
+        let ArrayKind::Path(k) = &p.kind else { continue };
+        if p.editing.is_some() {
+            continue;
+        }
+        let Some(ph) = k.path_handle.as_deref().and_then(Handle::parse_hex) else { continue };
+        let (Some(new), Some(old)) = (d.entity(ph), before.entity(ph)) else { continue };
+        if Arc::ptr_eq(new, old) || new.kind == old.kind {
+            continue;
+        }
+        let Some(to_block) = ins.transform(blk.base.xy()).inverse() else { continue };
+        let mut kind = new.kind.clone();
+        kind.transform(&to_block);
+        let Some(c) = super::super::curves::Chain::of(&kind) else { continue };
+        let mut k = k.clone();
+        let path = super::path_vertices(&c, Vec2::ZERO);
+        let same = path.len() == k.path.len() && path.iter().zip(&k.path).all(|(a, b)| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-9 * (1.0 + y.abs())));
+        if same && c.closed == k.closed {
+            continue;
+        }
+        k.path = path;
+        k.closed = c.closed;
+        if k.divide {
+            k.spacing = super::path_spacing(&k);
+        }
+        let mut p = p.clone();
+        p.kind = ArrayKind::Path(k);
+        if p.is_valid() {
+            todo.push((e.handle, ins.block.clone(), p));
+        }
+    }
+    if todo.is_empty() {
+        return;
+    }
+    let d = Arc::make_mut(after);
+    for (h, old_block, p) in todo {
+        let Some(items) = p.item_entities(d) else { continue };
+        let name = d.anonymous_block_name("*U");
+        let mut blk = Block::new(&name);
+        for e in items {
+            blk.entities.push(e);
+        }
+        blk.array = Some(p);
+        d.blocks.insert(name.clone(), Arc::new(blk));
+        let moved = d.modify_entity(h, |e| {
+            if let EntityKind::Insert(i) = &mut e.kind {
+                i.block.clone_from(&name);
+            }
+        });
+        if moved.is_ok() {
+            drop_unused(d, &[old_block]);
+        }
+    }
 }
 
 /// A new anonymous block from objects `hs` in array `h`'s block coordinates, with its base point
@@ -268,8 +335,15 @@ fn rebase(s: &mut Session, h: Handle, base: Vec2) -> Result<()> {
         r.block.clone_from(&nb.name);
         d.blocks.insert(nb.name.clone(), Arc::new(nb));
     }
-    if let ArrayKind::Polar(k) = &mut p.kind {
-        k.center -= b;
+    match &mut p.kind {
+        ArrayKind::Polar(k) => k.center -= b,
+        ArrayKind::Path(k) => {
+            for v in &mut k.path {
+                v[0] -= b.x;
+                v[1] -= b.y;
+            }
+        }
+        ArrayKind::Rect(_) => {}
     }
     rebuild(s, h, p, Some(w.apply(b)))
 }
@@ -460,6 +534,24 @@ fn apply_params(a: &mut ArrayParams, p: &Value, to_local: &Mat3) -> Result<()> {
             }
             if let Some(c) = point_param(p, "center") {
                 k.center = to_local.apply(c);
+            }
+        }
+        // A path array: items, spacing along the path, align, divide.
+        ArrayKind::Path(k) => {
+            if let Some(n) = count_param(p, "items")? {
+                k.items = n;
+            }
+            if let Some(x) = num_param(p, "spacing")? {
+                k.spacing = x;
+            }
+            if let Some(b) = p.get("align").and_then(Value::as_bool) {
+                k.align = b;
+            }
+            if let Some(b) = p.get("divide").and_then(Value::as_bool) {
+                k.divide = b;
+            }
+            if k.divide && p.get("items").is_some() {
+                k.spacing = super::path_spacing(k);
             }
         }
     }
@@ -690,11 +782,11 @@ impl Interactive for EditM {
         let p = self.params(s);
         let rect = p.as_ref().and_then(|p| match &p.kind {
             ArrayKind::Rect(r) => Some(r.clone()),
-            ArrayKind::Polar(_) => None,
+            _ => None,
         });
         let polar = p.as_ref().and_then(|p| match &p.kind {
             ArrayKind::Polar(k) => Some(k.clone()),
-            ArrayKind::Rect(_) => None,
+            _ => None,
         });
         let (levels, ls) = p.as_ref().map(|p| (p.levels, p.level_spacing)).unwrap_or((1, 0.0));
         let (cols, rows, cs, rs, elev) = match (&rect, &polar) {
@@ -824,6 +916,12 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.cols = n,
                             ArrayKind::Polar(k) => k.items = n,
+                            ArrayKind::Path(k) => {
+                                k.items = n;
+                                if k.divide {
+                                    k.spacing = super::path_spacing(k);
+                                }
+                            }
                         }
                         Ok(())
                     })?;
@@ -838,6 +936,7 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.rows = n,
                             ArrayKind::Polar(k) => k.rows = n,
+                            ArrayKind::Path(_) => {}
                         }
                         Ok(())
                     })?;
@@ -895,6 +994,7 @@ impl Interactive for EditM {
                         match &mut p.kind {
                             ArrayKind::Rect(r) => r.row_elevation = z,
                             ArrayKind::Polar(k) => k.row_elevation = z,
+                            ArrayKind::Path(_) => {}
                         }
                         Ok(())
                     })?;

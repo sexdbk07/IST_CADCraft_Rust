@@ -62,6 +62,73 @@ pub struct SourceEdit {
 pub enum ArrayKind {
     Rect(RectArray),
     Polar(PolarArray),
+    Path(PathArray),
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A path array: items along a curve, the first at its start (the array's base point), each
+/// turned with the curve when `align`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathArray {
+    /// The path in the array block's coordinates (made starting at the base point, the origin;
+    /// it moves when the path object does): vertices `[x, y, bulge]` as a polyline's.
+    pub path: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub closed: bool,
+    pub items: u32,
+    /// Distance between items along the path.
+    pub spacing: f64,
+    #[serde(default = "yes")]
+    pub align: bool,
+    /// The path's direction at its start when the array was made (radians): with `align`, an
+    /// item turns by the path's direction at it less this.
+    #[serde(default)]
+    pub base_angle: f64,
+    /// Divide: when the path changes the items spread over its new length (else the spacing
+    /// stays and items past the end are dropped).
+    #[serde(default)]
+    pub divide: bool,
+    /// The path object the array follows (hex handle), when it is associative with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_handle: Option<String>,
+}
+
+impl PathArray {
+    /// The path as a polyline.
+    pub fn polyline(&self) -> cadcraft_geom::Polyline {
+        cadcraft_geom::Polyline {
+            vertices: self.path.iter().map(|v| cadcraft_geom::PolyVertex { p: Vec2::new(v[0], v[1]), bulge: v[2], start_width: 0.0, end_width: 0.0 }).collect(),
+            closed: self.closed,
+        }
+    }
+
+    /// The path's length.
+    pub fn length(&self) -> f64 {
+        self.polyline().segments().iter().map(|s| s.len()).sum()
+    }
+
+    /// The point and unit tangent `dist` along the path (wrapping round a closed one).
+    pub fn at_length(&self, dist: f64) -> Option<(Vec2, Vec2)> {
+        let segs = self.polyline().segments();
+        let total: f64 = segs.iter().map(|s| s.len()).sum();
+        if !(total > 1e-12) {
+            return None;
+        }
+        let mut d = if self.closed { dist.rem_euclid(total) } else { dist.clamp(0.0, total) };
+        for s in &segs {
+            let l = s.len();
+            if d <= l || std::ptr::eq(s, segs.last()?) {
+                let t = if l > 0.0 { (d / l).clamp(0.0, 1.0) } else { 0.0 };
+                return Some((s.at(t), s.tangent(t).normalized()));
+            }
+            d -= l;
+        }
+        None
+    }
 }
 
 /// A rectangular array: columns along the axis angle, rows across it.
@@ -128,6 +195,7 @@ impl ArrayParams {
         match &self.kind {
             ArrayKind::Rect(r) => (r.cols, r.rows),
             ArrayKind::Polar(p) => (p.items, p.rows),
+            ArrayKind::Path(p) => (p.items, 1),
         }
     }
 
@@ -145,6 +213,12 @@ impl ArrayParams {
         let nums = match &self.kind {
             ArrayKind::Rect(r) => [r.col_spacing, r.row_spacing, r.axis_angle, r.row_elevation, 0.0, 0.0],
             ArrayKind::Polar(p) => [p.center.x, p.center.y, p.fill, p.row_spacing, p.row_elevation, 0.0],
+            ArrayKind::Path(p) => {
+                if p.path.len() < 2 || p.path.iter().flatten().any(|v| !v.is_finite()) {
+                    return false;
+                }
+                [p.spacing, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
         };
         a >= 1
             && b >= 1
@@ -194,6 +268,19 @@ impl ArrayParams {
                         }
                     }
                 }
+                ArrayKind::Path(p) => {
+                    // An open path that got shorter drops the items past its end.
+                    let end = if p.closed { f64::INFINITY } else { p.length() * (1.0 + 1e-9) + 1e-9 };
+                    for i in 0..p.items {
+                        let along = p.spacing * f64::from(i);
+                        if along > end {
+                            break;
+                        }
+                        let (at, t) = p.at_length(along)?;
+                        let rotation = if p.align { t.angle() - p.base_angle } else { 0.0 };
+                        out.push(ArrayItem { i, j: 0, level, insert: at.to3(lz), rotation });
+                    }
+                }
             }
         }
         Some(out)
@@ -208,10 +295,7 @@ impl ArrayParams {
     /// entry for a place wins, as there), so each lookup is O(1) instead of a scan of `replaced`.
     pub fn block_lookup<'a>(&'a self) -> impl Fn(u32, u32, u32) -> &'a str + 'a {
         // Only places `items()` generates are indexed, so stray out-of-range records cost nothing.
-        let (cols, rows) = match &self.kind {
-            ArrayKind::Rect(r) => (r.cols, r.rows),
-            ArrayKind::Polar(p) => (p.items, p.rows),
-        };
+        let (cols, rows) = self.grid();
         let index: std::collections::HashMap<(u32, u32, u32), &str> = self
             .replaced
             .iter()

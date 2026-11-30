@@ -25,6 +25,7 @@ use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, St
 mod classic;
 mod edit;
 mod grips;
+pub(crate) use edit::follow_paths;
 pub use grips::{ArrayGrip, ArrayGripKind, array_grip_edit, array_grips};
 
 /// Most preview entities drawn while the array is edited.
@@ -72,6 +73,48 @@ fn params(kind: ArrayKind, levels: u64, level_spacing: f64) -> ArrayParams {
     ArrayParams { source: "*".into(), kind, levels: u32::try_from(levels).unwrap_or(u32::MAX), level_spacing, replaced: Vec::new(), editing: None }
 }
 
+/// A path array's spacing when its items spread over the whole path (Divide): end to end on an
+/// open path, evenly round a closed one.
+pub(super) fn path_spacing(k: &cadcraft_doc::PathArray) -> f64 {
+    let len: f64 = k.polyline().segments().iter().map(|s| s.len()).sum();
+    let gaps = if k.closed { k.items.max(1) } else { k.items.saturating_sub(1).max(1) };
+    len / f64::from(gaps)
+}
+
+/// The vertices `[x, y, bulge]` of a path chain, relative to `origin` (arcs over a half turn are
+/// split so each bulge stays finite).
+pub(crate) fn path_vertices(c: &super::curves::Chain, origin: Vec2) -> Vec<[f64; 3]> {
+    use cadcraft_geom::Segment;
+    let mut out = Vec::new();
+    let mut push_arc = |arc: &cadcraft_geom::Arc, ccw: bool, out: &mut Vec<[f64; 3]>| {
+        let sweep = arc.sweep();
+        let parts = if sweep > std::f64::consts::PI { 2 } else { 1 };
+        for k in 0..parts {
+            let f = f64::from(k) / f64::from(parts);
+            let (a0, part) = if ccw { (arc.start + sweep * f, sweep / f64::from(parts)) } else { (arc.end - sweep * f, sweep / f64::from(parts)) };
+            let p = arc.center + Vec2::from_angle(a0) * arc.radius - origin;
+            let b = cadcraft_geom::arc_to_bulge(if ccw { part } else { -part });
+            out.push([p.x, p.y, b]);
+        }
+    };
+    for s in &c.segs {
+        match s {
+            Segment::Line(l) => {
+                let p = l.a - origin;
+                out.push([p.x, p.y, 0.0]);
+            }
+            Segment::Arc { arc, ccw } => push_arc(arc, *ccw, &mut out),
+        }
+    }
+    if !c.closed
+        && let Some(last) = c.segs.last()
+    {
+        let p = last.end() - origin;
+        out.push([p.x, p.y, 0.0]);
+    }
+    out
+}
+
 fn count32(n: u64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -111,7 +154,7 @@ fn nesting(d: &Drawing, ents: &[&Entity], memo: &mut HashMap<String, usize>, dep
 }
 
 /// ARRAYASSOCIATIVITY: whether new arrays start associative (on unless set to 0).
-fn assoc_default(s: &Session) -> bool {
+pub(crate) fn assoc_default(s: &Session) -> bool {
     s.doc().map(|d| d.header.i64("ARRAYASSOCIATIVITY", 1) != 0).unwrap_or(true)
 }
 

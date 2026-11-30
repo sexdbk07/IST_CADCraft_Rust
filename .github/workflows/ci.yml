@@ -39,7 +39,7 @@ jobs:
       - name: Engine command tests
         run: "cargo test --locked -p cadcraft-engine --lib -- cmd:: lasso grips:: snap::tests::intersection"
       - name: Engine Properties and groups tests
-        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_"
+        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_ path_array"
       - name: UI unit tests (iStCAD shell + theme)
         run: cargo test --locked -p cadcraft-ui-egui --lib -- istcad theme lasso groupdlg matchdlg inherit_properties preview_then toldlg layout_viewport_card
       - name: IO unit tests (DXF/DWG text and attributes)
