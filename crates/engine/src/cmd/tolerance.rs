@@ -129,6 +129,31 @@ fn make(style: String, at: Vec2, rotation: f64, text: String) -> Tolerance {
     Tolerance { insert: v3(at), dir: Vec2::from_angle(rotation).to3(0.0), style, text }
 }
 
+/// Add a frame at a leader's end `end` (QLEADER): its left middle there, or its right middle when
+/// the leader runs left (`left`).
+fn place_at_leader(s: &mut Session, style: String, text: String, end: Vec2, left: bool) -> Result<Handle> {
+    let mut t = make(style, end, 0.0, text);
+    if left {
+        let g = cadcraft_render::tolerance_in(s.doc()?, &t);
+        let right = g.frame.iter().flat_map(|p| cadcraft_render::gdt_points(p, 1e-3)).map(|q| q.x).fold(end.x, f64::max);
+        t.insert = v3(Vec2::new(end.x - (right - end.x), end.y));
+    }
+    s.add_entity(EntityKind::Tolerance(t))
+}
+
+/// QLEADER's JSON tolerance: TOLERANCE's fields (no `at`) placed at the leader's end.
+pub(crate) fn add_at_leader(s: &mut Session, p: &Value, end: Vec2, left: bool) -> Result<Handle> {
+    let text = frame_text(p)?;
+    if cadcraft_doc::parse_frame(&text).iter().flatten().all(cadcraft_doc::compartment_is_empty) {
+        return Err(bad("qleader", "the feature control frame is empty"));
+    }
+    let style = str_param(p, "style").map(str::to_string).unwrap_or_else(|| current_dimstyle(s));
+    if s.doc()?.dim_style(&style).is_none() {
+        return Err(bad("qleader", format!("no dimension style `{style}`")));
+    }
+    place_at_leader(s, style, text, end, left)
+}
+
 fn run_tolerance(s: &mut Session, p: &Value) -> Result<Value> {
     let at = point_req("tolerance", p, "at")?;
     let text = frame_text(p)?;
@@ -146,10 +171,13 @@ fn run_tolerance(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// TOLERANCE at the command line: characteristic, two tolerance values, up to three datums,
 /// then the location.
-struct ToleranceM {
+pub(crate) struct ToleranceM {
     step: usize,
     line: GdtLine,
     style: String,
+    /// QLEADER: the leader's end and whether it runs left; the frame goes there, not at a
+    /// location asked for.
+    leader: Option<(Vec2, bool)>,
 }
 
 const SYMBOL_KW: &[&str] = &[
@@ -175,10 +203,25 @@ const VALUE: Accept = Accept { point: false, number: false, text: false, select:
 
 impl ToleranceM {
     fn new(s: &Session) -> Self {
-        ToleranceM { step: 0, line: GdtLine { symbol: Some(GdtSymbol::Position), ..Default::default() }, style: current_dimstyle(s) }
+        ToleranceM { step: 0, line: GdtLine { symbol: Some(GdtSymbol::Position), ..Default::default() }, style: current_dimstyle(s), leader: None }
+    }
+    /// The frame's prompts for QLEADER: the frame goes at the leader's end `end`.
+    pub(crate) fn for_leader(s: &Session, end: Vec2, left: bool) -> Self {
+        ToleranceM { leader: Some((end, left)), ..Self::new(s) }
     }
     fn text(&self) -> String {
         cadcraft_doc::compose_frame(&GdtFrame { lines: vec![self.line.clone()], ..Default::default() })
+    }
+    /// After the datums: ask for the location, or (QLEADER) place the frame at the leader's end.
+    fn located(&mut self, s: &mut Session) -> Result<Step> {
+        let step = self.at_location(s);
+        match (step, self.leader) {
+            (Step::Continue, Some((end, left))) => {
+                place_at_leader(s, self.style.clone(), self.text(), end, left)?;
+                Ok(Step::Done)
+            }
+            (step, _) => Ok(step),
+        }
     }
     fn at_location(&mut self, s: &mut Session) -> Step {
         self.step = 6;
@@ -245,11 +288,11 @@ impl Interactive for ToleranceM {
                     return Ok(Step::Continue);
                 }
                 if none(&text) {
-                    return Ok(self.at_location(s));
+                    return self.located(s);
                 }
                 self.line.datums.push(parse_datum(text.as_deref().unwrap_or("")));
                 if self.step == 5 {
-                    return Ok(self.at_location(s));
+                    return self.located(s);
                 }
                 self.step += 1;
             }

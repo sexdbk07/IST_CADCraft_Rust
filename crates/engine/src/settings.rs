@@ -81,6 +81,10 @@ pub struct Settings {
     /// PICKSTYLE: bit 1 picks whole selectable groups ([`cmd::groups`]), bit 2 associative hatches
     /// with their boundaries (stored, not used yet).
     pub pickstyle: u8,
+    /// QLEADER Settings: what follows the leader (`mtext`, `copy`, `tolerance`, `block`, `none`).
+    pub qleader_annotation: String,
+    /// QLEADER Settings: the most leader points (2 or more).
+    pub qleader_points: u8,
     /// GROUPDISPLAYMODE: a selected group shows grips on every member (0), one grip at its
     /// centre (1), or its bounding box and one grip at its centre (2, AutoCAD's default).
     pub groupdisplaymode: u8,
@@ -185,6 +189,8 @@ impl Default for Settings {
             pickadd: true,
             pickdrag: true,
             pickstyle: 1,
+            qleader_annotation: "mtext".into(),
+            qleader_points: 3,
             groupdisplaymode: 2,
             gripsize: 5.0,
             cursorsize: 5.0,

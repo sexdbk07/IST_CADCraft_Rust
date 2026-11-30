@@ -37,9 +37,9 @@ jobs:
       - name: cargo check (app + UI + engine)
         run: cargo check --locked -p cadcraft -p cadcraft-ui-egui -p cadcraft-engine
       - name: Engine command tests
-        run: "cargo test --locked -p cadcraft-engine --lib -- cmd:: lasso grips:: snap::tests::intersection"
+        run: "cargo test --locked -p cadcraft-engine --lib -- cmd:: lasso grips:: snap::tests::intersection every_command_is_classified every_interactive_command"
       - name: Engine Properties and groups tests
-        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_ path_array table_wrap table_format mpolygon pickstyle_hatch viewport_clip_and texttofront"
+        run: "cargo test --locked -p cadcraft-engine --test it -- properties_ groups:: snap_in_progress offset_ path_array table_wrap table_format mpolygon pickstyle_hatch viewport_clip_and texttofront qleader"
       - name: UI unit tests (iStCAD shell + theme)
         run: cargo test --locked -p cadcraft-ui-egui --lib -- istcad theme lasso groupdlg matchdlg inherit_properties preview_then toldlg layout_viewport_card web_autosave
       - name: IO unit tests (DXF/DWG text and attributes)

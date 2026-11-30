@@ -43,7 +43,8 @@ pub(super) struct LeaderM {
 
 /// What follows the leader.
 enum Annotation {
-    Text(Vec<String>),
+    /// Lines of text, wrapped at the width when it isn't 0.
+    Text(Vec<String>, f64),
     /// A copy of a text or multiline text: its contents, height, width and style.
     Copy(MText),
     None,
@@ -118,7 +119,7 @@ impl Interactive for LeaderM {
                 }
                 _ if self.ask == Ask::NextLine => {
                     let lines = std::mem::take(&mut self.lines);
-                    return self.finish(s, Annotation::Text(lines));
+                    return self.finish(s, Annotation::Text(lines, 0.0));
                 }
                 _ => self.ask = Ask::Option,
             },
@@ -259,7 +260,7 @@ fn sizes(s: &Session) -> Sizes {
 /// `\n`) placed as the command line places it. The handles of the leader and its text.
 pub(super) fn json_leader(s: &mut Session, pts: &[Vec2], text: Option<&str>) -> Result<Vec<Handle>> {
     let ann = match text {
-        Some(t) if !t.is_empty() => Annotation::Text(t.split('\n').map(str::to_string).collect()),
+        Some(t) if !t.is_empty() => Annotation::Text(t.split('\n').map(str::to_string).collect(), 0.0),
         _ => Annotation::None,
     };
     add_leader(s, pts, false, true, ann)
@@ -272,7 +273,7 @@ fn add_leader(s: &mut Session, pts: &[Vec2], spline: bool, arrow: bool, ann: Ann
     // The side the leader runs to: right unless its last segment runs left.
     let dir = if end.x < before.x { -1.0 } else { 1.0 };
     let mut vertices = pts.to_vec();
-    if let Annotation::Text(_) | Annotation::Copy(_) = ann {
+    if let Annotation::Text(..) | Annotation::Copy(_) = ann {
         let d = end - before;
         // A copied text is centred on its line, and with DIMTAD on that line is above the leader:
         // the leader ends half the text height lower.
@@ -293,7 +294,7 @@ fn add_leader(s: &mut Session, pts: &[Vec2], spline: bool, arrow: bool, ann: Ann
         style: style(s),
     }))?;
     let annotation = match ann {
-        Annotation::Text(lines) => {
+        Annotation::Text(lines, width) => {
             let (attach, lift) = match (z.above, dir > 0.0) {
                 (true, true) => (7, z.gap),
                 (true, false) => (9, z.gap),
@@ -303,7 +304,7 @@ fn add_leader(s: &mut Session, pts: &[Vec2], spline: bool, arrow: bool, ann: Ann
             Some(s.add_entity(EntityKind::MText(MText {
                 insert: v3(end + Vec2::new(dir * z.gap, lift)),
                 height: z.text,
-                width: 0.0,
+                width: if width.is_finite() && width > 0.0 { width } else { 0.0 },
                 attach,
                 rotation: 0.0,
                 style: z.text_style,
@@ -330,4 +331,271 @@ fn add_leader(s: &mut Session, pts: &[Vec2], spline: bool, arrow: bool, ann: Ann
         Annotation::None => None,
     };
     Ok(std::iter::once(leader).chain(annotation).collect())
+}
+
+// ---------------- QLEADER ----------------
+
+/// Where QLEADER is in its prompts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum QAsk {
+    #[default]
+    First,
+    Next,
+    SetType,
+    SetPoints,
+    Width,
+    FirstLine,
+    NextLine,
+    Copy,
+    BlockName,
+    Tolerance,
+}
+
+/// QLEADER: a leader through up to the Settings' number of points, then what Settings names: text
+/// (with a width), a copy of a text, a feature control frame, a block, or nothing. The Settings
+/// dialog is asked for here on the command line: the annotation type, then the most points.
+#[derive(Default)]
+pub(super) struct QLeaderM {
+    ask: QAsk,
+    pts: Vec<Vec2>,
+    width: f64,
+    lines: Vec<String>,
+    /// The frame's prompts once the leader is drawn (Tolerance).
+    tolerance: Option<crate::cmd::tolerance::ToleranceM>,
+}
+
+const QTYPES: &[&str] = &["Mtext", "Copy", "Tolerance", "Block", "None"];
+
+fn qleader_points(s: &Session) -> usize {
+    usize::from(s.settings.qleader_points.max(2))
+}
+
+impl QLeaderM {
+    /// The leader is complete: on to what follows it.
+    fn after_points(&mut self, s: &mut Session) -> Result<Step> {
+        match s.settings.qleader_annotation.as_str() {
+            "none" => self.finish(s, Annotation::None),
+            "copy" => {
+                self.ask = QAsk::Copy;
+                Ok(Step::Continue)
+            }
+            "block" => {
+                self.ask = QAsk::BlockName;
+                Ok(Step::Continue)
+            }
+            "tolerance" => {
+                let pts = std::mem::take(&mut self.pts);
+                let (Some(&end), Some(&before)) = (pts.last(), pts.len().checked_sub(2).and_then(|i| pts.get(i))) else { return Ok(Step::Cancel) };
+                add_leader(s, &pts, false, true, Annotation::None)?;
+                self.tolerance = Some(crate::cmd::tolerance::ToleranceM::for_leader(s, end, end.x < before.x));
+                self.ask = QAsk::Tolerance;
+                Ok(Step::Continue)
+            }
+            _ => {
+                self.ask = QAsk::Width;
+                Ok(Step::Continue)
+            }
+        }
+    }
+    fn finish(&mut self, s: &mut Session, ann: Annotation) -> Result<Step> {
+        let pts = std::mem::take(&mut self.pts);
+        add_leader(s, &pts, false, true, ann)?;
+        Ok(Step::Done)
+    }
+}
+
+impl Interactive for QLeaderM {
+    fn snap_objects(&self, _s: &Session) -> Vec<cadcraft_doc::EntityKind> {
+        crate::cmd::helpers::picked_path(&self.pts, false)
+    }
+    fn name(&self) -> &'static str {
+        "QLEADER"
+    }
+    fn prompt(&self, s: &Session) -> Prompt {
+        let last = self.pts.last().copied();
+        match self.ask {
+            QAsk::First => Prompt::new("Specify first leader point, or", Accept::POINT).kw(&["Settings"]).default("Settings"),
+            QAsk::Next => Prompt::new("Specify next point", Accept::POINT).base_opt(last),
+            QAsk::SetType => {
+                let cur = s.settings.qleader_annotation.as_str();
+                let def = QTYPES.iter().find(|k| k.eq_ignore_ascii_case(cur)).copied().unwrap_or("Mtext");
+                Prompt::new("Enter annotation type", KW).kw(QTYPES).default(def)
+            }
+            QAsk::SetPoints => Prompt::new("Enter maximum number of leader points", Accept::NUMBER).default(qleader_points(s).to_string()),
+            QAsk::Width => Prompt::new("Specify text width", Accept::NUMBER).default("0"),
+            QAsk::FirstLine => Prompt::new("Enter first line of annotation text", Accept::TEXT).default("Mtext"),
+            QAsk::NextLine => Prompt::new("Enter next line of annotation text", Accept::TEXT),
+            QAsk::Copy => Prompt::new("Select an object to copy", Accept::SELECT),
+            QAsk::BlockName => Prompt::new("Enter block name", Accept::TEXT),
+            QAsk::Tolerance => self.tolerance.as_ref().map_or_else(|| Prompt::new("", Accept::TEXT), |t| t.prompt(s)),
+        }
+    }
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match self.ask {
+            QAsk::First => match i {
+                Input::Point(p) => {
+                    self.pts.push(p);
+                    self.ask = QAsk::Next;
+                }
+                Input::Enter | Input::Keyword(_) => self.ask = QAsk::SetType,
+                _ => {}
+            },
+            QAsk::Next => match i {
+                Input::Point(p) => {
+                    self.pts.push(p);
+                    if self.pts.len() >= qleader_points(s) {
+                        return self.after_points(s);
+                    }
+                }
+                Input::Enter if self.pts.len() >= 2 => return self.after_points(s),
+                Input::Enter => return Ok(Step::Cancel),
+                _ => {}
+            },
+            QAsk::SetType => {
+                match &i {
+                    Input::Keyword(k) | Input::Text(k) => match QTYPES.iter().find(|q| q.eq_ignore_ascii_case(k.trim())) {
+                        Some(q) => s.settings.qleader_annotation = q.to_ascii_lowercase(),
+                        None => {
+                            s.echo("Invalid option keyword.");
+                            return Ok(Step::Continue);
+                        }
+                    },
+                    Input::Enter => {}
+                    _ => return Ok(Step::Continue),
+                }
+                self.ask = QAsk::SetPoints;
+            }
+            QAsk::SetPoints => {
+                match &i {
+                    Input::Enter => {}
+                    Input::Text(t) => match t.trim().parse::<u32>() {
+                        Ok(n) if (2..=64).contains(&n) => s.settings.qleader_points = u8::try_from(n).unwrap_or(64),
+                        _ => {
+                            s.echo("Requires an integer between 2 and 64.");
+                            return Ok(Step::Continue);
+                        }
+                    },
+                    _ => return Ok(Step::Continue),
+                }
+                self.ask = QAsk::First;
+            }
+            QAsk::Width => {
+                match &i {
+                    Input::Enter => self.width = 0.0,
+                    Input::Text(t) => match t.trim().parse::<f64>() {
+                        Ok(w) if w.is_finite() && w >= 0.0 => self.width = w,
+                        _ => {
+                            s.echo("Requires a distance of 0 or more.");
+                            return Ok(Step::Continue);
+                        }
+                    },
+                    Input::Point(p) => self.width = self.pts.last().map_or(0.0, |l| l.dist(p)),
+                    _ => return Ok(Step::Continue),
+                }
+                self.ask = QAsk::FirstLine;
+            }
+            QAsk::FirstLine | QAsk::NextLine => match i {
+                Input::Text(t) if !t.is_empty() => {
+                    self.lines.push(t);
+                    self.ask = QAsk::NextLine;
+                }
+                _ if self.ask == QAsk::NextLine => {
+                    let lines = std::mem::take(&mut self.lines);
+                    let w = self.width;
+                    return self.finish(s, Annotation::Text(lines, w));
+                }
+                // Enter at the first line opens the text editor in AutoCAD; here there is no text.
+                _ => return self.finish(s, Annotation::None),
+            },
+            QAsk::Copy => {
+                let picked = match &i {
+                    Input::Pick(hs) => hs.first().copied(),
+                    Input::Point(p) => crate::select::pick(s.doc()?, &s.state()?.edit_space(), *p, s.settings.pickbox.max(1.0) * s.pixel_size()),
+                    _ => None,
+                };
+                let text = picked.and_then(|h| s.doc().ok()?.entity(h).cloned()).and_then(|e| match &e.kind {
+                    EntityKind::Text(t) => Some(MText {
+                        insert: t.insert,
+                        height: t.height,
+                        width: 0.0,
+                        attach: 4,
+                        rotation: 0.0,
+                        style: t.style.clone(),
+                        contents: t.value.clone(),
+                        line_spacing: 1.0,
+                        line_spacing_exact: false,
+                        columns: None,
+                    }),
+                    EntityKind::MText(m) => Some(m.clone()),
+                    _ => None,
+                });
+                match text {
+                    Some(m) => return self.finish(s, Annotation::Copy(m)),
+                    None if picked.is_some() => s.echo("The object is not text."),
+                    None => {}
+                }
+            }
+            QAsk::BlockName => {
+                let name = match i {
+                    Input::Text(t) => t.trim().to_string(),
+                    Input::Enter => return Ok(Step::Cancel),
+                    _ => return Ok(Step::Continue),
+                };
+                if s.doc()?.block(&name).is_none() {
+                    s.echo(format!("Block \"{name}\" not found."));
+                    return Ok(Step::Continue);
+                }
+                let at = self.pts.last().copied().unwrap_or_default();
+                return self.finish(s, Annotation::Block { name, at, scale: Vec2::new(1.0, 1.0), rotation: 0.0 });
+            }
+            QAsk::Tolerance => {
+                let Some(t) = &mut self.tolerance else { return Ok(Step::Cancel) };
+                return t.input(s, i);
+            }
+        }
+        Ok(Step::Continue)
+    }
+}
+
+/// QLEADER's JSON form: the leader through `pts`, then `annotation` (`mtext` with `text` and
+/// `width`, `tolerance` with TOLERANCE's fields under `tolerance`, `block` with `block`, or
+/// `none`). The handles made.
+pub(super) fn json_qleader(s: &mut Session, pts: &[Vec2], p: &serde_json::Value) -> Result<Vec<Handle>> {
+    use crate::cmd::{bad, str_param};
+    let kind = str_param(p, "annotation").unwrap_or("mtext").trim().to_ascii_lowercase();
+    let (Some(&end), Some(&before)) = (pts.last(), pts.len().checked_sub(2).and_then(|i| pts.get(i))) else {
+        return Err(bad("qleader", "need 2+ points"));
+    };
+    match kind.as_str() {
+        "mtext" => {
+            let lines: Vec<String> = str_param(p, "text").unwrap_or("").split('\n').filter(|l| !l.is_empty()).map(str::to_string).collect();
+            let width = p.get("width").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            if !(width.is_finite() && width >= 0.0) {
+                return Err(bad("qleader", "`width` is a distance of 0 or more"));
+            }
+            let ann = if lines.is_empty() { Annotation::None } else { Annotation::Text(lines, width) };
+            add_leader(s, pts, false, true, ann)
+        }
+        "none" => add_leader(s, pts, false, true, Annotation::None),
+        "block" => {
+            let name = str_param(p, "block").ok_or_else(|| bad("qleader", "`block` (a block name) is required"))?.to_string();
+            add_leader(s, pts, false, true, Annotation::Block { name, at: end, scale: Vec2::new(1.0, 1.0), rotation: 0.0 })
+        }
+        "tolerance" => {
+            let fields = p.get("tolerance").cloned().unwrap_or_else(|| serde_json::json!({}));
+            // A refused frame takes its leader away again: nothing is left behind.
+            let mut out = add_leader(s, pts, false, true, Annotation::None)?;
+            match crate::cmd::tolerance::add_at_leader(s, &fields, end, end.x < before.x) {
+                Ok(h) => out.push(h),
+                Err(e) => {
+                    for h in out {
+                        s.doc_mut()?.remove_entity(h);
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(out)
+        }
+        other => Err(bad("qleader", format!("`annotation` is mtext, tolerance, block or none, got {other}"))),
+    }
 }

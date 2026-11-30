@@ -28,6 +28,12 @@ use common::{DimText, add_dim, assoc_enabled, circle_of, dim, pick_at};
 use edit::{DimSpaceM, OverrideM, dims_of, run_dimspace, run_dimtedit, run_disassociate, run_override, run_reassociate, run_tedit, run_update};
 use linear::{ChainM, LinearM, MAX_CHAIN, OrdinateM, run_aligned, run_baseline, run_continue, run_linear, run_ordinate};
 use mleader::{MLeaderM, run_leader, run_mleader};
+
+fn run_qleader(s: &mut Session, p: &Value) -> Result<Value> {
+    let pts = points_param(p, "points").ok_or_else(|| bad("qleader", "`points` is required"))?;
+    let hs = leader::json_qleader(s, &pts, p)?;
+    Ok(json!({ "handles": hs.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+}
 use radial::{RadialM, run_diameter, run_radius};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -90,6 +96,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["mld"])
             .params("{points: [[arrow], ..., [landing]] ([location] with leaderType none), text?, leaderType?: straight|spline|none, block?: name, blockAttach?: center|insertion}")
             .interactive(|s| Ok(Box::new(MLeaderM::new(s)))),
+        CommandSpec::new("qleader", "Quick Leader", run_qleader)
+            .alias(&["le"])
+            .params("{points: [[x,y]...] (arrow first), annotation?: mtext|tolerance|block|none (default mtext), text?: lines split at \\n, width?: text width, tolerance?: {TOLERANCE's fields without at}, block?: name} → {handles} (typed: Settings asks the annotation type and the most points)")
+            .interactive(|_| Ok(Box::new(leader::QLeaderM::default()))),
         CommandSpec::new("leader", "Leader", run_leader)
             .alias(&["lead"])
             .params("{points: [[x,y]...], text?}")
