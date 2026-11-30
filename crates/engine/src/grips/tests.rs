@@ -337,3 +337,33 @@ fn dimension_arrow_grips_flip_their_arrow() {
     let EntityKind::Dimension(m) = &moved else { panic!() };
     assert!((m.defpt.y - 25.0).abs() < 1e-9 && (m.defpt.x - plain.defpt.x).abs() < 1e-9);
 }
+
+/// Radius, diameter and angular dimensions have arrow grips too, each flipping its own arrow;
+/// a radius's arrow grip turns it round the circle, its size kept.
+#[test]
+fn radial_and_angular_dimension_arrow_grips() {
+    use super::{GripAction, grip_action, grip_actions};
+    let mut s = Session::new();
+    let c = h(&s.execute("circle", &json!({ "center": [0, 0], "radius": 5 })).unwrap());
+    let dia = kind(&s, h(&s.execute("dimdiameter", &json!({ "handle": c.hex(), "at": [10, 0] })).unwrap()));
+    assert_eq!(dia.grips().len(), 6, "two arrow grips");
+    assert_eq!(grip_actions(&dia, 5), vec![GripAction::FlipArrow]);
+    let Some(EntityKind::Dimension(f)) = grip_action(&dia, 4, GripAction::FlipArrow, None, None) else { panic!() };
+    assert_eq!(f.marks.flip_arrows, [true, false]);
+    let rad = kind(&s, h(&s.execute("dimradius", &json!({ "handle": c.hex(), "at": [10, 0] })).unwrap()));
+    assert_eq!(rad.grips().len(), 5);
+    let Some(EntityKind::Dimension(f)) = grip_action(&rad, 4, GripAction::FlipArrow, None, None) else { panic!() };
+    assert_eq!(f.marks.flip_arrows, [false, true], "a radius's one arrow is its second");
+    let turned = super::stretch_grip(&rad, 4, v(0.0, 20.0)).expect("turns");
+    let EntityKind::Dimension(t) = &turned else { panic!() };
+    assert!(near(t.p15.xy(), 0.0, 5.0), "on the circle, towards the grip: {:?}", t.p15);
+    let ang = kind(&s, h(&s.execute("dimangular", &json!({ "vertex": [0, 0], "p1": [10, 0], "p2": [0, 10], "at": [5, 5] })).unwrap()));
+    assert_eq!(ang.grips().len(), 6);
+    let Some(EntityKind::Dimension(f)) = grip_action(&ang, 5, GripAction::FlipArrow, None, None) else { panic!() };
+    assert_eq!(f.marks.flip_arrows, [false, true]);
+    // Flipping changes what is drawn.
+    let st = cadcraft_doc::DimStyle::default();
+    let EntityKind::Dimension(a0) = &ang else { panic!() };
+    let lines = |dm: &cadcraft_doc::Dimension| cadcraft_render::dimension_geometry(dm, &st, 1.0).lines_of(cadcraft_render::LineRole::Dim).count();
+    assert!(lines(&f) > lines(a0), "the flipped arrow brings a stub");
+}

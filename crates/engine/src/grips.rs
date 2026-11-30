@@ -195,13 +195,42 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
                     set_xy(&mut d.text_mid, to);
                     d.user_text_pos = true;
                 }
-                // The first arrow: the dimension line moves through the point, as from defpt.
-                _ => {
-                    let (u, f1) = (d.line_dir()?, d.first_arrow_point()?);
-                    let n = u.perp();
-                    let q = d.defpt.xy() + n * (to - f1).dot(n);
-                    set_xy(&mut d.defpt, q);
-                }
+                // An arrow grip ([`cadcraft_doc::Dimension::arrow_grips`]).
+                _ => match d.kind {
+                    // The first arrow: the dimension line moves through the point, as from defpt.
+                    DimKind::Linear { .. } | DimKind::Aligned => {
+                        let (u, f1) = (d.line_dir()?, d.first_arrow_point()?);
+                        let n = u.perp();
+                        let q = d.defpt.xy() + n * (to - f1).dot(n);
+                        set_xy(&mut d.defpt, q);
+                    }
+                    // A radius or diameter turns to point at the grip, its size kept.
+                    DimKind::Radius | DimKind::Diameter => {
+                        let (a, b) = (d.defpt.xy(), d.p15.xy());
+                        let (c, r) = if matches!(d.kind, DimKind::Radius) { (a, a.dist(b)) } else { (a.mid(b), a.dist(b) / 2.0) };
+                        let toward = if index == 4 && matches!(d.kind, DimKind::Diameter) { c - (to - c) } else { to };
+                        let u = (toward - c).normalized();
+                        if !(u.len() > 0.5) {
+                            return None;
+                        }
+                        set_xy(&mut d.p15, c + u * r);
+                        if matches!(d.kind, DimKind::Diameter) {
+                            set_xy(&mut d.defpt, c - u * r);
+                        }
+                        d.user_text_pos = false;
+                    }
+                    // An angular dimension's arc end: the arc goes through the point's distance.
+                    _ => {
+                        let (v, _, _, _) = d.angular_arc()?;
+                        let r = v.dist(to);
+                        let arc = if matches!(d.kind, DimKind::Angular3P) { &mut d.defpt } else { &mut d.p16 };
+                        let dir = (arc.xy() - v).normalized();
+                        if !(r > 1e-12) {
+                            return None;
+                        }
+                        set_xy(arc, v + dir * r);
+                    }
+                },
             }
             d.block = None;
         }
@@ -461,8 +490,10 @@ pub fn grip_actions(kind: &EntityKind, index: usize) -> Vec<GripAction> {
         EntityKind::Arc(_) if index == 1 => vec![GripAction::Radius],
         // A dimension's text grip (the fourth).
         EntityKind::Dimension(_) if index == 3 => vec![GripAction::MoveTextOnly, GripAction::ResetText],
-        // The arrow grips of a linear or aligned dimension: defpt (second arrow) and 4 (first).
-        EntityKind::Dimension(d) if (index == 2 || index == 4) && d.line_dir().is_some() => vec![GripAction::FlipArrow],
+        // The arrow grips: a linear or aligned dimension's defpt (its second arrow), and those
+        // after the definition grips.
+        EntityKind::Dimension(d) if index == 2 && d.line_dir().is_some() => vec![GripAction::FlipArrow],
+        EntityKind::Dimension(d) if index >= 4 && index - 4 < d.arrow_grips().len() => vec![GripAction::FlipArrow],
         // A multileader's landing grip (the last) adds a leader; a leader's end grip (its
         // first point) removes that leader while another stays.
         EntityKind::MLeader(m) => {
@@ -612,7 +643,8 @@ pub fn grip_action(kind: &EntityKind, index: usize, action: GripAction, to: Opti
             d.overrides.insert("textMove".into(), json!(2));
         }
         (EntityKind::Dimension(d), GripAction::FlipArrow) => {
-            let i = if index == 4 { 0 } else { 1 };
+            // Grip 2 is a linear dimension's second arrow; the others name theirs.
+            let i = if index == 2 { 1 } else { d.arrow_grips().get(index.checked_sub(4)?)?.1 };
             d.marks.flip_arrows[i] = !d.marks.flip_arrows[i];
             d.block = None;
         }

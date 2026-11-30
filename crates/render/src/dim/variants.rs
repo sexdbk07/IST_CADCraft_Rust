@@ -64,7 +64,17 @@ pub(super) fn draw_radius_or_diameter(config: &DimConfig<'_>, g: &mut DimGeometr
     let blk1 = config.first_arrow;
     let blk2 = config.second_arrow;
     let measure = |text: &str| config.measure(text);
-    let end = |geometry: &mut DimGeometry, kind: Arrowhead, tip: Vec2, direction: Vec2| config.end(geometry, kind, tip, direction);
+    // Flip Arrow: a flipped arrowhead points the other way, from outside, with a stub of
+    // dimension line beyond it.
+    let flip = d.marks.flip_arrows;
+    let end = |geometry: &mut DimGeometry, kind: Arrowhead, tip: Vec2, direction: Vec2, flipped: bool| {
+        if flipped {
+            config.end(geometry, kind, tip, -direction);
+            geometry.dim(vec![tip, tip + direction * (2.0 * asz)]);
+        } else {
+            config.end(geometry, kind, tip, direction);
+        }
+    };
     let text_angle: f64;
     let mut text_mid = *text_mid_out;
 
@@ -94,7 +104,7 @@ pub(super) fn draw_radius_or_diameter(config: &DimConfig<'_>, g: &mut DimGeometr
             if t0 > 0.0 {
                 g.dim(vec![start, start + u * t0]);
             }
-            end(g, blk1, start, -u);
+            end(g, blk1, start, -u, flip[0]);
         }
         if t1 < tip.dist(start) {
             g.dim(vec![start + u * t1.max(0.0), tip]);
@@ -106,7 +116,7 @@ pub(super) fn draw_radius_or_diameter(config: &DimConfig<'_>, g: &mut DimGeometr
             let start = if radius { center } else { center - u * r };
             g.dim(vec![start, tip]);
             if !radius {
-                end(g, blk1, start, -u);
+                end(g, blk1, start, -u, flip[0]);
             }
         }
         // Text the user placed: the leader stops short of it by the offset the default
@@ -120,7 +130,7 @@ pub(super) fn draw_radius_or_diameter(config: &DimConfig<'_>, g: &mut DimGeometr
         };
         g.dim(vec![tip, lead]);
     }
-    end(g, blk2, tip, u);
+    end(g, blk2, tip, u, flip[1]);
     if horizontal {
         text_angle = 0.0;
         let sx = if u.x >= 0.0 { 1.0 } else { -1.0 };
@@ -198,8 +208,15 @@ pub(super) fn draw_angular(config: &DimConfig<'_>, g: &mut DimGeometry, text_ang
     if !st.suppress_ext2 {
         g.ext_n(ext_line(vertex + (p2 - vertex).normalized() * vertex.dist(a2).min(r), p2, st, k), true);
     }
-    end(g, blk1, p1, dir1);
-    end(g, blk2, p2, dir2);
+    // Flip Arrow: a flipped arrowhead points back from outside the arc, with a stub beyond it.
+    for (blk, p, dir, flipped) in [(blk1, p1, dir1, d.marks.flip_arrows[0]), (blk2, p2, dir2, d.marks.flip_arrows[1])] {
+        if flipped {
+            end(g, blk, p, -dir);
+            g.dim(vec![p, p + dir * (2.0 * config.arrow_size)]);
+        } else {
+            end(g, blk, p, dir);
+        }
+    }
     let (tw, tht) = measure(&g.mtext);
     let mid = arc.mid_point();
     let radial = (mid - vertex).normalized();

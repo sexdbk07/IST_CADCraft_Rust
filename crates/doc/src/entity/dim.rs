@@ -115,6 +115,43 @@ impl Dimension {
         }
     }
 
+    /// The arrow grips after the four definition grips (p13, p14, defpt, text), each with the
+    /// arrow it flips (0 first, 1 second): a linear or aligned dimension's first arrow (its
+    /// second is defpt), a radius's arrow, a diameter's two, an angular dimension's two arc ends.
+    pub fn arrow_grips(&self) -> Vec<(Vec2, usize)> {
+        match self.kind {
+            DimKind::Linear { .. } | DimKind::Aligned => self.first_arrow_point().map(|p| (p, 0)).into_iter().collect(),
+            DimKind::Radius => vec![(self.p15.xy(), 1)],
+            DimKind::Diameter => vec![(self.defpt.xy(), 0), (self.p15.xy(), 1)],
+            DimKind::Angular | DimKind::Angular3P => self.angular_ends().map(|(a, b)| vec![(a, 0), (b, 1)]).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// An angular dimension's vertex, its arc's radius, and the arc's ends paired with leg 1 and
+    /// leg 2, as it is drawn.
+    pub fn angular_arc(&self) -> Option<(Vec2, f64, Vec2, Vec2)> {
+        let (vertex, a1, a2, at) = match self.kind {
+            DimKind::Angular3P => (self.p15.xy(), self.p13.xy(), self.p14.xy(), self.defpt.xy()),
+            DimKind::Angular => {
+                let v = cadcraft_geom::line_line_infinite(self.p13.xy(), self.p14.xy(), self.defpt.xy(), self.p15.xy()).map_or(self.p14.xy(), |x| x.0);
+                (v, self.p14.xy(), self.p15.xy(), self.p16.xy())
+            }
+            _ => return None,
+        };
+        let r = vertex.dist(at);
+        if !(r > 1e-12 && r.is_finite()) {
+            return None;
+        }
+        // Whichever way round the arc runs, each end is on its own leg's ray.
+        let at_leg = |p: Vec2| vertex + (p - vertex).normalized() * r;
+        Some((vertex, r, at_leg(a1), at_leg(a2)))
+    }
+
+    fn angular_ends(&self) -> Option<(Vec2, Vec2)> {
+        self.angular_arc().map(|(_, _, a, b)| (a, b))
+    }
+
     /// Where a linear or aligned dimension's line meets its first extension line: the first
     /// arrow's tip (the second is at `defpt`).
     pub fn first_arrow_point(&self) -> Option<Vec2> {

@@ -629,7 +629,7 @@ impl EntityKind {
             EntityKind::AttDef(a) => vec![a.text.justify_point()],
             EntityKind::Insert(i) => std::iter::once(i.insert.xy()).chain(i.grip_attribs().map(|(_, a)| a.text.justify_point())).collect(),
             // A linear or aligned dimension also has its first arrow's grip (the second is defpt).
-            EntityKind::Dimension(d) => [d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.text_mid.xy()].into_iter().chain(d.first_arrow_point()).collect(),
+            EntityKind::Dimension(d) => [d.p13.xy(), d.p14.xy(), d.defpt.xy(), d.text_mid.xy()].into_iter().chain(d.arrow_grips().into_iter().map(|g| g.0)).collect(),
             EntityKind::MLine(m) => m.points(),
             EntityKind::Leader(l) => l.vertices.iter().map(|v| v.xy()).collect(),
             EntityKind::MLeader(m) => m.leaders.iter().flat_map(|l| l.iter().map(|v| v.xy())).chain(std::iter::once(m.landing.xy())).collect(),
