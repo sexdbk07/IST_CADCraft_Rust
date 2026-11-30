@@ -615,3 +615,59 @@ fn linetype_rename_updates_references() {
     assert!(s.execute("rename", &json!({ "table": "linetype", "from": "ByLayer", "to": "X" })).is_err());
     assert_eq!(s.doc().unwrap().entity(by_layer).unwrap().common.linetype, "ByLayer");
 }
+
+/// DIM picks the dimension from what is picked: a line gives a linear one (aligned beside an
+/// oblique line), a second line an angle, a circle a diameter (Radius switches), an arc a
+/// radius, two points a linear one; it goes on until Enter, and Undo takes back the last.
+#[test]
+fn dim_chooses_the_dimension_from_what_is_picked() {
+    let mut s = Session::new();
+    let dims = |s: &Session| -> Vec<Dimension> {
+        s.doc().unwrap().model.iter().filter_map(|e| if let EntityKind::Dimension(d) = &e.kind { Some(d.clone()) } else { None }).collect()
+    };
+    let flat = line(&mut s, [0.0, 0.0], [10.0, 0.0]);
+    let slope = line(&mut s, [0.0, 0.0], [10.0, 10.0]);
+    s.execute("circle", &json!({ "center": [50, 0], "radius": 5 })).unwrap();
+    s.execute("arc", &json!({ "center": [100, 0], "radius": 4, "start": 0, "end": 90 })).unwrap();
+    let _ = (flat, slope);
+    s.start("dim").unwrap();
+    let p = |x: f64, y: f64| Input::Point(Vec2::new(x, y));
+    // A horizontal line, placed above it.
+    s.input(p(5.0, 0.0)).unwrap();
+    s.input(p(5.0, -3.0)).unwrap();
+    // The oblique line, placed beside it: aligned.
+    s.input(p(6.0, 6.0)).unwrap();
+    s.input(p(3.0, 7.0)).unwrap();
+    // The horizontal line, then the oblique one: an angle.
+    s.input(p(8.0, 0.0)).unwrap();
+    s.input(p(7.0, 7.0)).unwrap();
+    s.input(p(9.0, 3.0)).unwrap();
+    // A circle: diameter; then Radius.
+    s.input(p(55.0, 0.0)).unwrap();
+    s.input(p(58.0, 4.0)).unwrap();
+    s.input(p(45.0, 0.0)).unwrap();
+    s.input(Input::Keyword("Radius".into())).unwrap();
+    s.input(p(52.0, 6.0)).unwrap();
+    // An arc: radius.
+    s.input(p(104.0, 0.0)).unwrap();
+    s.input(p(106.0, 3.0)).unwrap();
+    // Two points in empty space.
+    s.input(p(200.0, 0.0)).unwrap();
+    s.input(p(210.0, 0.0)).unwrap();
+    s.input(p(205.0, 5.0)).unwrap();
+    assert!(s.running.is_some(), "DIM goes on");
+    let kinds: Vec<String> = dims(&s).iter().map(|d| format!("{:?}", std::mem::discriminant(&d.kind))).collect();
+    let got = dims(&s);
+    assert_eq!(got.len(), 7, "{kinds:?}");
+    assert!(matches!(got[0].kind, DimKind::Linear { .. }));
+    assert!(matches!(got[1].kind, DimKind::Aligned));
+    assert!(matches!(got[2].kind, DimKind::Angular));
+    assert!(matches!(got[3].kind, DimKind::Diameter));
+    assert!(matches!(got[4].kind, DimKind::Radius));
+    assert!(matches!(got[5].kind, DimKind::Radius));
+    assert!(matches!(got[6].kind, DimKind::Linear { .. }));
+    s.input(Input::Keyword("Undo".into())).unwrap();
+    assert_eq!(dims(&s).len(), 6, "Undo takes back the last");
+    s.input(Input::Enter).unwrap();
+    assert!(s.running.is_none(), "Enter ends DIM");
+}
