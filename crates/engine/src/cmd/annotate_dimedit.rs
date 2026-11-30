@@ -489,6 +489,95 @@ fn crossings(dm_lines: &[Vec<Vec2>], prims: &[Prim]) -> Vec<Vec2> {
     out
 }
 
+/// Whether an object breaks dimensions under DIMBREAK's Auto (anything but dimensions and text).
+fn breaks_dims(k: &EntityKind) -> bool {
+    !matches!(k, EntityKind::Dimension(_) | EntityKind::Text(_) | EntityKind::MText(_))
+}
+
+/// After a command: a dimension with automatic breaks gets them again where objects now cross
+/// it, when it or an object near it changed (moved, reshaped, added or erased), so the breaks
+/// follow the objects as AutoCAD's do. Their size stays. Returns how many dimensions changed.
+pub(crate) fn refresh_auto_breaks(after: &mut std::sync::Arc<cadcraft_doc::Drawing>, before: &cadcraft_doc::Drawing) -> usize {
+    use std::sync::Arc;
+    let d: &cadcraft_doc::Drawing = after;
+    let changed = |h: Handle| match (before.entity(h), d.entity(h)) {
+        (Some(x), Some(y)) => !Arc::ptr_eq(x, y) && x.kind != y.kind,
+        (None, None) => false,
+        _ => true,
+    };
+    let spaces: Vec<cadcraft_doc::Space> =
+        std::iter::once(cadcraft_doc::Space::Model).chain(d.layouts.iter().map(|l| cadcraft_doc::Space::Paper(l.name.clone()))).collect();
+    let mut plan: Vec<(Handle, Vec<DimBreak>)> = Vec::new();
+    for space in spaces {
+        let Some(store) = d.space(&space) else { continue };
+        let dims: Vec<(Handle, &Dimension)> = store
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Dimension(dm) if dm.marks.breaks.iter().any(|b| b.auto) => Some((e.handle, dm)),
+                _ => None,
+            })
+            .collect();
+        if dims.is_empty() {
+            continue;
+        }
+        // Where breaking objects changed: their boxes before and after, and erased ones'.
+        let mut moved: Vec<cadcraft_geom::Bounds2> = Vec::new();
+        for e in store.iter().filter(|e| breaks_dims(&e.kind) && changed(e.handle)) {
+            moved.push(cadcraft_doc::entity_bounds(d, e, 0));
+            if let Some(x) = before.entity(e.handle) {
+                moved.push(cadcraft_doc::entity_bounds(before, x, 0));
+            }
+        }
+        if let Some(old) = before.space(&space) {
+            for e in old.iter().filter(|e| breaks_dims(&e.kind) && d.entity(e.handle).is_none()) {
+                moved.push(cadcraft_doc::entity_bounds(before, e, 0));
+            }
+        }
+        // A command that changed the breaks themselves (DIMBREAK) placed them as asked.
+        let sig = |dm: &Dimension| dm.marks.breaks.iter().map(|b| (b.auto, b.size.to_bits())).collect::<Vec<_>>();
+        for (h, dm) in dims {
+            if let Some(EntityKind::Dimension(prev)) = before.entity(h).map(|e| &e.kind)
+                && sig(prev) != sig(dm)
+            {
+                continue;
+            }
+            let mut plain = dm.clone();
+            plain.marks.breaks.clear();
+            let g = cadcraft_render::dimension_in(d, &plain);
+            let bounds = cadcraft_geom::Bounds2::from_points(g.lines.iter().flatten().copied());
+            if !changed(h) && !moved.iter().any(|b| b.intersects(&bounds)) {
+                continue;
+            }
+            let prims: Vec<Prim> = store
+                .iter()
+                .filter(|e| e.handle != h && breaks_dims(&e.kind) && cadcraft_doc::entity_bounds(d, e, 0).intersects(&bounds))
+                .take(MAX_BREAK_OBJECTS)
+                .flat_map(|e| e.kind.prims())
+                .collect();
+            let size = dm.marks.breaks.iter().find(|b| b.auto).map_or(0.125, |b| b.size);
+            let mut breaks: Vec<DimBreak> = dm.marks.breaks.iter().filter(|b| !b.auto).cloned().collect();
+            breaks.extend(crossings(&g.lines, &prims).into_iter().map(|q| DimBreak { at: v3(q), size, auto: true }));
+            if breaks != dm.marks.breaks {
+                plan.push((h, breaks));
+            }
+        }
+    }
+    if plan.is_empty() {
+        return 0;
+    }
+    let n = plan.len();
+    let d = Arc::make_mut(after);
+    for (h, breaks) in plan {
+        let _ = d.modify_entity(h, |e| {
+            if let EntityKind::Dimension(dm) = &mut e.kind {
+                dm.marks.breaks = breaks;
+                dm.block = None;
+            }
+        });
+    }
+    n
+}
+
 fn run_dimbreak(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = dims_of(s, &targets(s, p)?);
     if hs.is_empty() {

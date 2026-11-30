@@ -145,6 +145,7 @@ mod tedit;
 
 #[path = "annotate_dimedit.rs"]
 mod dimedit;
+pub(crate) use dimedit::refresh_auto_breaks;
 
 #[cfg(test)]
 mod tests;

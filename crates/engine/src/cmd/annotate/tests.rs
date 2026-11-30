@@ -671,3 +671,23 @@ fn dim_chooses_the_dimension_from_what_is_picked() {
     s.input(Input::Enter).unwrap();
     assert!(s.running.is_none(), "Enter ends DIM");
 }
+
+/// Automatic DIMBREAK breaks follow the objects: moving the crossing line moves the break,
+/// moving it away removes it, and erasing it too; manual breaks stay where they were put.
+#[test]
+fn auto_dimension_breaks_follow_moved_objects() {
+    let mut s = Session::new();
+    let d = h(&s.execute("dimlinear", &json!({ "p1": [0, 0], "p2": [10, 0], "at": [5, 3] })).unwrap());
+    let l = line(&mut s, [4.0, -1.0], [4.0, 6.0]);
+    s.execute("dimbreak", &json!({ "handles": [d.hex()] })).unwrap();
+    let autos = |s: &Session| -> Vec<f64> { dim(s, d).marks.breaks.iter().filter(|b| b.auto).map(|b| b.at.x).collect() };
+    assert_eq!(autos(&s).len(), 1);
+    assert!((autos(&s)[0] - 4.0).abs() < 1e-9);
+    s.execute("dimbreak", &json!({ "handles": [d.hex()], "mode": "manual", "first": [8, 3], "second": [9, 3] })).unwrap();
+    s.execute("move", &json!({ "handles": [l.hex()], "from": [0, 0], "to": [2, 0] })).unwrap();
+    assert_eq!(autos(&s).len(), 1, "{:?}", dim(&s, d).marks.breaks);
+    assert!((autos(&s)[0] - 6.0).abs() < 1e-9, "the break moved with the line: {:?}", autos(&s));
+    assert_eq!(dim(&s, d).marks.breaks.iter().filter(|b| !b.auto).count(), 1, "the manual break stays");
+    s.execute("move", &json!({ "handles": [l.hex()], "from": [0, 0], "to": [100, 0] })).unwrap();
+    assert!(autos(&s).is_empty(), "no crossing, no break");
+}

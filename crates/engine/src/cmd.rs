@@ -3,6 +3,7 @@
 
 pub(crate) mod annoscale;
 mod annotate;
+pub(crate) use annotate::refresh_auto_breaks as refresh_dim_breaks;
 mod array;
 mod audit;
 pub(crate) mod blocks;
