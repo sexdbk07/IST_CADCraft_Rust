@@ -21,6 +21,12 @@ impl Session {
     /// script, a free-text prompt (TEXT/MTEXT contents) takes the rest of the line, a prompt with
     /// keywords still splits so `I 15` reaches the keyword and the value, and the line goes on
     /// after its command ends; at the command line the rest after the command ends is ignored.
+    /// A line typed as a script types it: it goes on after the commands in it end (a custom
+    /// command's line).
+    pub(crate) fn input_script_line(&mut self, line: &str) -> Result<()> {
+        self.input_line(line, true)
+    }
+
     fn input_line(&mut self, line: &str, script: bool) -> Result<()> {
         let mut rest = line;
         let mut first = true;

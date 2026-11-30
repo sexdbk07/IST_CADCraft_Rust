@@ -97,6 +97,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.animations.off", "Off", &["View", "Accessibility", "Animation Effects", "Off"], None),
     ("ui.animations", "Animation Effects", &[], None),
     ("classicgroup", "Object Grouping...", &["Tools", "Object Grouping..."], None),
+    ("cui", "Customize Commands...", &["Tools", "Customize", "Customize Commands..."], None),
     ("ui.toggle.toolbar", "Tool Bar", &["Window", "Tool Bar"], None),
     ("ui.toggle.filetabs", "File Tab", &["Window", "File Tab"], None),
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
@@ -589,6 +590,15 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         // Typed or menu-invoked (no parameters) these open their dialogs; JSON calls run the command.
         "classicgroup" => {
             crate::groupdlg::open(app);
+            Ok(Value::Null)
+        }
+        // Shortcuts and custom commands in one window; CUSTOMCOMMANDS typed opens it too.
+        "cui" => {
+            crate::cmdcustom::open(app);
+            Ok(Value::Null)
+        }
+        "customcommands" if params.is_null() => {
+            crate::cmdcustom::open(app);
             Ok(Value::Null)
         }
         "qselect" | "qs" if params.is_null() => {

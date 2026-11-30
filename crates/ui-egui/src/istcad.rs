@@ -1374,7 +1374,7 @@ fn autocomplete(app: &mut CadApp, ctx: &egui::Context, bottom_left: egui::Pos2) 
                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                     p.galley(pos2(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0), galley, ink::HISTORY_TEXT);
                     crate::icons::describe_control(ui, &resp, &s.display, Some(i == 0), false);
-                    if resp.on_hover_text(crate::i18n::t(s.label)).clicked() {
+                    if resp.on_hover_text(crate::i18n::t(&s.label)).clicked() {
                         run = Some(s.id.to_ascii_lowercase());
                     }
                 }

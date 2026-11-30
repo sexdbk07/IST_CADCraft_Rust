@@ -13,6 +13,7 @@ pub mod clipboard;
 pub mod constraints;
 mod dimstyle_cli;
 mod dimstyles;
+pub mod custom;
 mod draw;
 mod draw2;
 mod draworder;
@@ -62,6 +63,7 @@ mod utility;
 mod view;
 
 pub mod curves;
+pub mod vietnamese;
 pub mod helpers;
 pub mod machines;
 pub mod options;
@@ -189,6 +191,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         let mut v = Vec::new();
         v.extend(file::specs());
         v.extend(file::alias_specs());
+        v.extend(custom::specs());
         v.extend(audit::specs());
         v.extend(edit::specs());
         v.extend(qselect::specs());
@@ -243,7 +246,7 @@ pub fn resolve_alias(name: &str) -> String {
     if find_command(&l).is_some() {
         return l;
     }
-    if let Some(id) = file::user_alias(&l) {
+    if let Some(id) = file::user_alias_command(name) {
         return id;
     }
     command_specs().iter().find(|c| c.aliases.iter().any(|a| a.eq_ignore_ascii_case(&l))).map(|c| c.id.to_string()).unwrap_or(l)

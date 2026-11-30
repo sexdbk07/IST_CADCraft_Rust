@@ -27,6 +27,7 @@ pub mod capture;
 pub mod chrome;
 pub mod clipboard;
 pub mod closing;
+pub mod cmdcustom;
 pub mod cmdline;
 pub mod context_menu;
 pub mod control;
@@ -397,6 +398,8 @@ pub struct CadApp {
     pub autosave_notice: Option<autosave::AutosaveNotice>,
     /// The Command Aliases dialog while open ([`aliasdlg`]).
     pub alias_dlg: Option<aliasdlg::AliasDlgState>,
+    /// The Customize Commands dialog while open ([`cmdcustom`]).
+    pub customize: Option<cmdcustom::CustomizeState>,
     /// The Hatch and Gradient dialog while open or picking ([`hatchdlg`]).
     pub hatch_dlg: Option<hatchdlg::HatchDlgState>,
     /// The Array dialog while open or picking ([`arraydlg`]).
@@ -471,6 +474,7 @@ impl CadApp {
             fault: fault::UiFault::default(),
             autosave_notice: None,
             alias_dlg: None,
+            customize: None,
             hatch_dlg: None,
             array_dlg: None,
             bedit: bedit::State::default(),
@@ -711,6 +715,19 @@ impl CadApp {
                 cadcraft_engine::cmd::file::user_alias_command(first)
                     .or_else(|| cadcraft_engine::cmd::file::user_alias_command(&name))
                     .unwrap_or(name)
+            } else {
+                name
+            };
+            // Typed alone, a custom command of one word and a Vietnamese command word route as the
+            // command they stand for (a custom HATCH or "tô màu" opens the Hatch dialog); anything
+            // longer goes to the engine, which types the custom command's line.
+            let known = |w: &str| cadcraft_engine::cmd::find_command(&cadcraft_engine::cmd::resolve_alias(w)).is_some();
+            let name = if alone && !known(&name) && !self.session.greek_word_is_a_command(first) {
+                match cadcraft_engine::cmd::custom::expansion(first) {
+                    Some(line) if line.split_whitespace().nth(1).is_none() => cadcraft_engine::cmd::resolve_alias(line.trim()),
+                    Some(_) => name,
+                    None => cadcraft_engine::cmd::vietnamese::resolve(first, &known).unwrap_or(name),
+                }
             } else {
                 name
             };

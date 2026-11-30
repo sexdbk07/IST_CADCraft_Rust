@@ -54,7 +54,7 @@ pub const PROFILE_KEY: &str = "cadcraft.profile";
 /// writes — a full ALIASEDIT alias set (up to [`MAX_ALIAS_PROFILE_BYTES`]) and the profile
 /// variables, colours and interface preferences — plus the JSON around them. A valid profile is
 /// never refused; anything larger is corrupt or hostile.
-pub const MAX_PROFILE_BYTES: usize = MAX_ALIAS_PROFILE_BYTES + PROFILE_OVERHEAD_BYTES;
+pub const MAX_PROFILE_BYTES: usize = MAX_ALIAS_PROFILE_BYTES + cadcraft_engine::cmd::custom::MAX_CUSTOM_PROFILE_BYTES + PROFILE_OVERHEAD_BYTES;
 
 /// Room for the profile variables, the interface preferences and the JSON around them.
 const PROFILE_OVERHEAD_BYTES: usize = 64 * 1024;
@@ -484,6 +484,7 @@ impl CadApp {
             "version": 1,
             "sysvars": cadcraft_engine::cmd::options::profile(&self.session),
             "aliases": cadcraft_engine::cmd::file::alias_profile(),
+            "customCommands": cadcraft_engine::cmd::custom::custom_profile(),
             "systemCursor": self.ui.system_cursor,
             "modelBackground": color_json(self.options.model_background),
             "paperBackground": color_json(self.options.paper_background),
@@ -514,6 +515,9 @@ impl CadApp {
         // skipped by the engine without touching the aliases already in use.
         if let Some(aliases) = v.get("aliases") {
             cadcraft_engine::cmd::file::restore_aliases(aliases);
+        }
+        if let Some(custom) = v.get("customCommands") {
+            cadcraft_engine::cmd::custom::restore_custom(custom);
         }
         let mut c = UiChanges::default();
         for key in [

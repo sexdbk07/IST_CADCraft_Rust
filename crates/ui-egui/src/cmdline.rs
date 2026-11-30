@@ -128,8 +128,8 @@ pub struct Suggestion {
     pub id: String,
     /// Display text shown in the AutoComplete list (e.g. "REC (RECTANG)" or "RECOVER").
     pub display: String,
-    /// Human-readable command label (e.g. "Rectangle").
-    pub label: &'static str,
+    /// Human-readable command label (e.g. "Rectangle"), or a custom command's description.
+    pub label: String,
 }
 
 /// [`suggestions`] for what `session` can run: a Greek word that is a command of its own there (an
@@ -168,7 +168,7 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
     {
         let display =
             if spec.id == p { spec.id.to_ascii_uppercase() } else { format!("{} ({})", p.to_ascii_uppercase(), spec.id.to_ascii_uppercase()) };
-        out.push(Suggestion { id: spec.id.to_ascii_uppercase(), display, label: spec.label });
+        out.push(Suggestion { id: spec.id.to_ascii_uppercase(), display, label: spec.label.to_string() });
         seen_ids.insert(spec.id);
     }
 
@@ -177,7 +177,7 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
         cadcraft_engine::command_specs().iter().filter(|c| !c.id.contains('.') && !seen_ids.contains(c.id) && c.id.starts_with(&p)).collect();
     id_matches.sort_by_key(|c| (c.id.len(), c.id));
     for c in id_matches {
-        out.push(Suggestion { id: c.id.to_ascii_uppercase(), display: c.id.to_ascii_uppercase(), label: c.label });
+        out.push(Suggestion { id: c.id.to_ascii_uppercase(), display: c.id.to_ascii_uppercase(), label: c.label.to_string() });
         seen_ids.insert(c.id);
     }
 
@@ -198,13 +198,74 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
             out.push(Suggestion {
                 id: c.id.to_ascii_uppercase(),
                 display: format!("{} ({})", alias.to_ascii_uppercase(), c.id.to_ascii_uppercase()),
-                label: c.label,
+                label: c.label.to_string(),
             });
         }
     }
 
+    more_suggestions(&p, &mut out, &mut seen_ids);
     out.truncate(8);
     out
+}
+
+/// What the user made and what Vietnamese typing means, then near misses: custom commands and
+/// user aliases starting with what is typed (accents and case ignored), Vietnamese command words
+/// ("tro" → CIRCLE), a command name typed with Vietnamese accents, and, from three letters, names
+/// one or two typing mistakes away ("cirle" → CIRCLE).
+fn more_suggestions(prefix: &str, out: &mut Vec<Suggestion>, seen: &mut HashSet<&'static str>) {
+    use cadcraft_engine::cmd::{custom, find_command, resolve_alias, vietnamese};
+    let typed = prefix.to_lowercase();
+    let plain = vietnamese::strip(&typed);
+    let push = |out: &mut Vec<Suggestion>, seen: &mut HashSet<&'static str>, shown: &str, id: &str, label: Option<String>| {
+        let Some(spec) = find_command(id) else { return };
+        if (spec.id.contains('.') && spec.menu.is_empty()) || !seen.insert(spec.id) {
+            return;
+        }
+        let up = spec.id.to_ascii_uppercase();
+        let display = if shown.eq_ignore_ascii_case(spec.id) { up.clone() } else { format!("{} ({up})", shown.to_uppercase()) };
+        out.push(Suggestion { id: up, display, label: label.unwrap_or_else(|| spec.label.to_string()) });
+    };
+    // Custom commands: shown under their own name, run by it.
+    for c in custom::all() {
+        if vietnamese::strip(&c.name.to_lowercase()).starts_with(&plain) && out.len() < 8 {
+            let label = if c.description.is_empty() { c.run.clone() } else { format!("{} — {}", c.description, c.run) };
+            out.push(Suggestion { id: c.name.to_uppercase(), display: c.name.to_uppercase(), label });
+        }
+    }
+    // User aliases (ALIASEDIT), Vietnamese ones included.
+    if let Some(m) = cadcraft_engine::cmd::file::alias_profile().get("aliases").and_then(serde_json::Value::as_object) {
+        for (alias, id) in m {
+            if vietnamese::strip(&alias.to_lowercase()).starts_with(&plain)
+                && let Some(id) = id.as_str()
+            {
+                push(out, seen, alias, id, None);
+            }
+        }
+    }
+    let known = |w: &str| find_command(&resolve_alias(w)).is_some();
+    if let Some(id) = vietnamese::resolve(prefix, &known) {
+        push(out, seen, prefix, &resolve_alias(&id), None);
+    }
+    for (word, id) in vietnamese::words_starting(prefix) {
+        push(out, seen, word, id, None);
+    }
+    // Near misses, closest first.
+    let n = plain.chars().count();
+    if n >= 3 && out.len() < 8 {
+        let allowed = if n <= 4 { 1 } else { 2 };
+        let mut near: Vec<(usize, &'static str)> = cadcraft_engine::command_specs()
+            .iter()
+            .filter(|c| !c.id.contains('.') && !seen.contains(c.id))
+            .filter_map(|c| {
+                let d = std::iter::once(c.id).chain(c.aliases.iter().copied()).map(|t| vietnamese::edit_distance(&plain, t, allowed)).min()?;
+                (d <= allowed).then_some((d, c.id))
+            })
+            .collect();
+        near.sort_by_key(|(d, id)| (*d, id.len(), *id));
+        for (_, id) in near.into_iter().take(4) {
+            push(out, seen, id, id, None);
+        }
+    }
 }
 
 impl CmdLine {
@@ -713,7 +774,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
                 p.text(
                     Pos2::new(r.right() - 8.0, r.center().y),
                     egui::Align2::RIGHT_CENTER,
-                    crate::i18n::t(s.label),
+                    crate::i18n::t(&s.label),
                     crate::theme::small(),
                     t.text_faint,
                 );

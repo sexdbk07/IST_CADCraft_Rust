@@ -113,6 +113,14 @@ impl Session {
         let dashed = cmd::resolve_alias(&name.trim_start_matches(['_', '.']).to_ascii_lowercase());
         let id = if find_command(&dashed).is_some() { dashed } else { cmd::resolve_alias(&lower) };
         let Some(spec) = find_command(&id) else {
+            // A custom command (CUSTOMCOMMANDS): the line of commands it stands for.
+            if !transparent && let Some(c) = cmd::custom::custom(typed) {
+                self.commands_started = self.commands_started.wrapping_add(1);
+                if self.running.is_some() {
+                    self.cancel();
+                }
+                return self.run_custom(&c);
+            }
             // A command defined in LISP: (defun c:NAME …).
             if !transparent && let Some(f) = self.lisp_command(&lower) {
                 self.commands_started = self.commands_started.wrapping_add(1);
@@ -128,6 +136,12 @@ impl Session {
             if !name.starts_with(['_', '.', '-']) && sysvars::get(self, &var).is_some() {
                 self.start_from(if transparent { "'setvar" } else { "setvar" }, origin)?;
                 return self.input(Input::Text(var));
+            }
+            // Typed with a Vietnamese input method on, without accents, or a Vietnamese command
+            // word ("tròn" for CIRCLE): what nothing else knows is read as Vietnamese last.
+            let runs = |w: &str| find_command(&cmd::resolve_alias(w)).is_some();
+            if let Some(id) = cmd::vietnamese::resolve(typed, &runs).filter(|id| runs(id)) {
+                return self.start_from(&format!("{}{id}", if transparent { "'" } else { "" }), origin);
             }
             return Err(EngineError::UnknownCommand(typed.to_string()));
         };

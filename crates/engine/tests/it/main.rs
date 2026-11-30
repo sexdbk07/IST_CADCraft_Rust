@@ -34,6 +34,7 @@ mod constraint_geometry;
 mod constraint_infer;
 mod copy_count;
 mod count;
+mod custom_commands;
 mod dash_block;
 mod dash_units;
 mod data_extraction;
