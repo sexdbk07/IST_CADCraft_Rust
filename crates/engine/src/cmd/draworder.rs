@@ -181,15 +181,40 @@ impl Annot {
     }
 }
 
-/// Every object of the current space that `keep` accepts, in draw order.
-fn of_kind(s: &Session, keep: impl Fn(&EntityKind) -> bool) -> Result<Vec<Handle>> {
+/// Bring the objects `keep` picks to the front (`front`) or send them to the back of their space,
+/// in model space and in every layout, keeping their order among themselves. The count moved.
+fn in_every_space(s: &mut Session, keep: impl Fn(&EntityKind) -> bool, front: bool) -> Result<usize> {
     let d = s.doc()?;
-    Ok(d.space(&s.space()).map(|st| st.iter().filter(|e| keep(&e.kind)).map(|e| e.handle).collect()).unwrap_or_default())
+    let spaces = std::iter::once(cadcraft_doc::Space::Model).chain(d.layouts.iter().map(|l| cadcraft_doc::Space::Paper(l.name.clone())));
+    let plan: Vec<(cadcraft_doc::Space, Vec<Handle>)> = spaces
+        .filter_map(|sp| {
+            let hs: Vec<Handle> = d.space(&sp)?.iter().filter(|e| keep(&e.kind)).map(|e| e.handle).collect();
+            (!hs.is_empty()).then_some((sp, hs))
+        })
+        .collect();
+    if plan.is_empty() {
+        return Ok(0);
+    }
+    let d = s.doc_mut()?;
+    let mut n = 0;
+    for (sp, hs) in plan {
+        let Some(st) = d.space_mut(&sp) else { continue };
+        if front {
+            hs.iter().for_each(|h| {
+                st.bring_to_front(*h);
+            });
+        } else {
+            hs.iter().rev().for_each(|h| {
+                st.send_to_back(*h);
+            });
+        }
+        n += hs.len();
+    }
+    Ok(n)
 }
 
 fn annotations_to_front(s: &mut Session, which: Annot) -> Result<Value> {
-    let hs = of_kind(s, |k| which.matches(k))?;
-    let n = reorder(s, &hs, Order::Front, &[])?;
+    let n = in_every_space(s, |k| which.matches(k), true)?;
     Ok(json!({ "moved": n, "message": format!("{n} object(s) brought to front.") }))
 }
 
@@ -208,8 +233,7 @@ fn run_texttofront(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_hatchtoback(s: &mut Session, _p: &Value) -> Result<Value> {
-    let hs = of_kind(s, |k| matches!(k, EntityKind::Hatch(_)))?;
-    let n = reorder(s, &hs, Order::Back, &[])?;
+    let n = in_every_space(s, |k| matches!(k, EntityKind::Hatch(_)), false)?;
     Ok(json!({ "moved": n, "message": format!("{n} hatch object(s) sent to back.") }))
 }
 

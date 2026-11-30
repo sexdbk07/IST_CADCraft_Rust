@@ -1,6 +1,7 @@
 //! Grips of an associative array, as AutoCAD shows them on a selected array: a rectangular
 //! array's column and row spacing (at the second column and row) and counts (at the last), a
-//! polar array's angle between items (at the second item) and fill angle (at the last).
+//! polar array's angle between items (at the second item) and fill angle (at the last), and a path
+//! array's item spacing (at the second item) and item count (at the last), measured along its path.
 //! Dragging one runs ARRAYEDIT with the new value ([`Session::start_array_grip`]).
 
 use cadcraft_doc::{ArrayKind, ArrayParams, Drawing, EntityKind, Handle};
@@ -20,6 +21,10 @@ pub enum ArrayGripKind {
     ItemAngle,
     /// Polar: the angle the items fill.
     Fill,
+    /// Path: the distance between items along the path.
+    PathSpacing,
+    /// Path: the number of items.
+    PathCount,
 }
 
 impl ArrayGripKind {
@@ -32,6 +37,8 @@ impl ArrayGripKind {
             ArrayGripKind::Rows => "Row count",
             ArrayGripKind::ItemAngle => "Angle between items",
             ArrayGripKind::Fill => "Fill angle",
+            ArrayGripKind::PathSpacing => "Item spacing",
+            ArrayGripKind::PathCount => "Item count",
         }
     }
 }
@@ -74,7 +81,23 @@ pub fn array_grips(d: &Drawing, h: Handle) -> Vec<ArrayGrip> {
                 out.push(g(ArrayGripKind::Rows, v * (r.row_spacing * f64::from(r.rows - 1)), v));
             }
         }
-        ArrayKind::Path(_) => {}
+        ArrayKind::Path(pa) => {
+            // At the second item (the spacing) and the last (the count), pointing along the path.
+            let items = p.items().unwrap_or_default();
+            let row: Vec<_> = items.iter().filter(|it| it.level == 0).collect();
+            let along = |i: u32| pa.at_length(pa.spacing * f64::from(i)).map(|(_, t)| t);
+            if row.len() > 2
+                && let (Some(it), Some(t)) = (row.get(1), along(1))
+            {
+                out.push(g(ArrayGripKind::PathSpacing, it.insert.xy(), t));
+            }
+            if row.len() > 1
+                && let Some(it) = row.last()
+                && let Some(t) = along(it.i)
+            {
+                out.push(g(ArrayGripKind::PathCount, it.insert.xy(), t));
+            }
+        }
         ArrayKind::Polar(_) => {
             let items = p.items().unwrap_or_default();
             let ring: Vec<_> = items.iter().filter(|it| it.j == 0 && it.level == 0).collect();
@@ -151,6 +174,18 @@ pub fn array_grip_edit(d: &Drawing, h: Handle, kind: ArrayGripKind, to: Vec2) ->
                 ArrayGripKind::ItemAngle => Some(json!({ "angleBetween": deg(turn) })),
                 _ => Some(json!({ "angle": deg(turn) })),
             }
+        }
+        (ArrayKind::Path(pa), ArrayGripKind::PathSpacing | ArrayGripKind::PathCount) => {
+            let along = pa.length_at(local);
+            if kind == ArrayGripKind::PathSpacing {
+                // The spacing is set: the items no longer divide the path.
+                return (along > 1e-9 && (along - pa.spacing).abs() > 1e-12).then(|| json!({ "spacing": along, "divide": false }));
+            }
+            if pa.spacing.abs() < 1e-12 {
+                return None;
+            }
+            let n = ((along / pa.spacing).round().max(0.0) as u64 + 1).min(100_000) as u32;
+            (n != pa.items).then(|| json!({ "items": n }))
         }
         _ => None,
     }

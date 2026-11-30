@@ -112,3 +112,27 @@ fn moving_only_the_array_leaves_it_where_it_was_put() {
     let after = array_circles(&s, &arr);
     assert!(after.iter().zip(&before).all(|(a, b)| a.near(*b + Vec2::new(0.0, 5.0), 1e-9)), "{after:?}");
 }
+
+#[test]
+fn path_array_grips_set_the_spacing_and_the_count() {
+    use cadcraft_engine::cmd::{ArrayGripKind, array_grip_edit, array_grips};
+    let mut s = Session::new();
+    let (arr, _) = dot_on_line(&mut s, json!({"count": 5}));
+    let h = Handle::parse_hex(&arr).unwrap();
+    let grips = array_grips(s.doc().unwrap(), h);
+    let at = |k: ArrayGripKind| grips.iter().find(|g| g.kind == k).map(|g| g.at).unwrap_or_else(|| panic!("no {k:?} grip in {grips:?}"));
+    // The spacing grip at the second item (2.5 along), the count grip at the last (10 along).
+    assert!(at(ArrayGripKind::PathSpacing).near(Vec2::new(2.5, 0.0), 1e-9));
+    assert!(at(ArrayGripKind::PathCount).near(Vec2::new(10.0, 0.0), 1e-9));
+    // Dragged a little off the path, the spacing grip measures along it.
+    let p = array_grip_edit(s.doc().unwrap(), h, ArrayGripKind::PathSpacing, Vec2::new(2.0, 0.7)).unwrap();
+    assert!((p["spacing"].as_f64().unwrap() - 2.0).abs() < 1e-9 && p["divide"] == false, "{p}");
+    let mut q = p.clone();
+    q["handle"] = json!(arr);
+    s.execute("arrayedit", &q).unwrap();
+    let c = array_circles(&s, &arr);
+    assert!(c.iter().any(|p| (p.x - 2.0).abs() < 1e-9), "items 2 apart now: {c:?}");
+    // The count grip dragged back to 4 along gives 3 items (0, 2, 4).
+    let p = array_grip_edit(s.doc().unwrap(), Handle::parse_hex(&arr).unwrap(), ArrayGripKind::PathCount, Vec2::new(4.0, 0.0)).unwrap();
+    assert_eq!(p["items"], 3, "{p}");
+}

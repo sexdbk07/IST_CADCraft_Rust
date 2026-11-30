@@ -157,3 +157,19 @@ fn dash_group_json() {
     assert!(s.execute("-group", &json!({ "option": "bogus" })).is_err());
     assert!(s.running.is_none());
 }
+
+/// PICKSTYLE bit 2: picking an associative hatch selects its boundary objects too.
+#[test]
+fn pickstyle_hatch_selection_brings_the_boundary() {
+    let mut s = Session::new();
+    let r = s.execute("rectang", &json!({ "p1": [0, 0], "p2": [10, 10] })).unwrap();
+    let rect = Handle::parse_hex(r["handle"].as_str().or_else(|| r["handles"][0].as_str()).unwrap()).unwrap();
+    let r = s.execute("hatch", &json!({ "points": [[5, 5]], "pattern": "SOLID", "associative": true })).unwrap();
+    let hatch = Handle::parse_hex(r["handle"].as_str().unwrap()).unwrap();
+    s.idle_click(Vec2::new(5.0, 5.0), false).unwrap();
+    assert_eq!(s.selection(), vec![hatch], "PICKSTYLE 1: the hatch alone");
+    s.set_selection(Vec::new());
+    s.execute("pickstyle", &json!({ "value": 2 })).unwrap();
+    s.idle_click(Vec2::new(5.0, 5.0), false).unwrap();
+    assert_eq!(s.selection(), vec![hatch, rect], "the hatch, then its boundary");
+}

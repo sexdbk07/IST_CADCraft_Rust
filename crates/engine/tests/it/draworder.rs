@@ -145,3 +145,23 @@ fn texttofront_and_hatchtoback() {
     s.cmdline("").unwrap();
     assert!(s.log.iter().any(|l| l.contains("2 object(s) brought to front")), "{:?}", s.log);
 }
+
+/// TEXTTOFRONT and HATCHTOBACK reorder every space, not only the one shown.
+#[test]
+fn texttofront_reaches_every_layout() {
+    let mut s = Session::new();
+    s.execute("layout.set", &json!({ "name": "Layout1" })).unwrap();
+    s.execute("text", &json!({ "at": [0, 0], "height": 2, "text": "P" })).unwrap();
+    s.execute("rectang", &json!({ "p1": [0, 0], "p2": [10, 10] })).unwrap();
+    s.execute("hatch", &json!({ "points": [[5, 5]], "pattern": "SOLID" })).unwrap();
+    let hatch = s.doc().unwrap().layout("Layout1").unwrap().entities.iter().find(|e| matches!(e.kind, EntityKind::Hatch(_))).unwrap().handle;
+    s.execute("draworder.front", &json!({ "handles": [hatch.hex()] })).unwrap();
+    s.execute("layout.set", &json!({ "name": "Model" })).unwrap();
+    s.execute("text", &json!({ "at": [0, 0], "height": 2, "text": "M" })).unwrap();
+    let paper = |s: &Session| s.doc().unwrap().layout("Layout1").unwrap().entities.iter().map(|e| e.kind.type_name()).collect::<Vec<_>>();
+    assert_eq!(paper(&s).last(), Some(&"Hatch"));
+    s.execute("texttofront", &json!({ "objects": "text" })).unwrap();
+    assert_eq!(paper(&s).last(), Some(&"Text"), "the layout's text came to the front too: {:?}", paper(&s));
+    s.execute("hatchtoback", &json!({})).unwrap();
+    assert_eq!(paper(&s).iter().find(|k| **k != "Viewport"), Some(&"Hatch"), "{:?}", paper(&s));
+}

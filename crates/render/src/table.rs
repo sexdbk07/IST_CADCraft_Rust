@@ -374,10 +374,25 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
             width: (x1 - x0 - 2.0 * cs.margin_h).max(0.0),
             color: cs.text_color,
             style: cs.text_style.clone(),
-            text: cell.text.clone(),
+            text: shown_text(cell, &cs),
         });
     }
     g
+}
+
+/// What a cell shows: a typed plain number in a Decimal or Percent cell style is shown in that
+/// format (the cell keeps the number as typed, so another format shows it again); formula results
+/// are formatted when they are worked out; everything else as typed.
+fn shown_text(cell: &cadcraft_doc::TableCell, cs: &CellStyle) -> String {
+    use cadcraft_doc::CellFormat;
+    if cell.formula.is_none()
+        && matches!(cs.format, CellFormat::Decimal | CellFormat::Percent)
+        && let Ok(v) = cell.text.trim().parse::<f64>()
+        && v.is_finite()
+    {
+        return cs.format_number(v);
+    }
+    cell.text.clone()
 }
 
 /// A cell style colour as drawn: ByBlock / ByLayer take the table's colour.

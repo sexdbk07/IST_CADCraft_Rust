@@ -148,3 +148,21 @@ fn table_wrap_long_cell_text_and_grow_its_row() {
     let tx = g.texts.iter().find(|x| x.row == 2 && x.col == 0).unwrap();
     assert!(tx.width > 0.0 && tx.width < t.col_widths[0], "{}", tx.width);
 }
+
+#[test]
+fn table_format_shows_typed_numbers_in_the_cell_style_format() {
+    let mut s = Session::new();
+    s.execute("tablestyle.cellstyle", &json!({ "name": "Totals", "format": "decimal", "precision": 2 })).unwrap();
+    let h = new_table(&mut s);
+    s.execute("table.cellstyle", &json!({ "handle": h, "row": 4, "style": "Totals" })).unwrap();
+    s.execute("table.set", &json!({ "handle": h, "row": 4, "col": 1, "text": "2.5" })).unwrap();
+    let shown = |s: &Session| {
+        let t = table(s, &h);
+        let g = render::table_geometry(s.doc().unwrap(), &t);
+        (t.cells[4][1].text.clone(), g.texts.iter().find(|x| x.row == 4 && x.col == 1).map(|x| x.text.clone()))
+    };
+    assert_eq!(shown(&s), ("2.5".to_string(), Some("2.50".to_string())), "kept as typed, shown with two decimals");
+    // Text that isn't a plain number is shown as typed; another style shows the number as typed.
+    s.execute("table.cellstyle", &json!({ "handle": h, "row": 4, "col": 1, "style": "Data" })).unwrap();
+    assert_eq!(shown(&s).1.as_deref(), Some("2.5"));
+}

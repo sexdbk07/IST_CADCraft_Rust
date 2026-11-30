@@ -241,3 +241,27 @@ fn polygonal_viewport_menu_item_asks_for_points() {
     s.execute("mview.polygonal", &json!({"points": [[120, 10], [200, 10], [160, 80]]})).unwrap();
     assert_eq!(layout_viewports(&s).len(), 2);
 }
+
+/// A clipped viewport and its outline are picked together, so MOVE takes both.
+#[test]
+fn viewport_clip_and_its_viewport_are_picked_together() {
+    let mut s = session();
+    let r = s.execute("mview", &json!({"p1": [0, 0], "p2": [200, 100]})).unwrap();
+    let vh = r["viewports"][0].as_str().unwrap().to_string();
+    let r = s.execute("vpclip", &json!({"handle": vh, "points": [[20, 20], [80, 20], [50, 90]]})).unwrap();
+    let clip = r["clip"].as_str().unwrap().to_string();
+    s.idle_click(Vec2::new(50.0, 20.0), false).unwrap();
+    let mut sel: Vec<String> = s.selection().iter().map(|h| h.hex()).collect();
+    sel.sort();
+    let mut want = vec![vh.clone(), clip.clone()];
+    want.sort();
+    assert_eq!(sel, want, "the outline brings its viewport");
+    let before = viewport(&s, &vh).center;
+    s.cmdline("move").unwrap();
+    if s.prompt_text().contains("Select objects") {
+        s.input(cadcraft_engine::Input::Enter).unwrap();
+    }
+    s.cmdline("0,0").unwrap();
+    s.cmdline("10,0").unwrap();
+    assert!((viewport(&s, &vh).center.x - before.x - 10.0).abs() < 1e-9, "the viewport moved with its outline: {:?}", s.log);
+}

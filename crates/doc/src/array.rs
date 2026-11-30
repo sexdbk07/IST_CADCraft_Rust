@@ -111,6 +111,29 @@ impl PathArray {
         self.polyline().segments().iter().map(|s| s.len()).sum()
     }
 
+    /// How far along the path its point nearest `p` is.
+    pub fn length_at(&self, p: Vec2) -> f64 {
+        use cadcraft_geom::Segment;
+        let (mut best, mut at, mut acc) = (f64::INFINITY, 0.0, 0.0);
+        for s in self.polyline().segments() {
+            let q = s.closest(p);
+            let along = match &s {
+                Segment::Line(l) => q.dist(l.a),
+                Segment::Arc { arc, ccw } => {
+                    let a = (q - arc.center).angle();
+                    let turn = if *ccw { (a - arc.start).rem_euclid(std::f64::consts::TAU) } else { (arc.end - a).rem_euclid(std::f64::consts::TAU) };
+                    (turn * arc.radius).min(s.len())
+                }
+            };
+            let d = q.dist(p);
+            if d < best {
+                (best, at) = (d, acc + along);
+            }
+            acc += s.len();
+        }
+        at
+    }
+
     /// The point and unit tangent `dist` along the path (wrapping round a closed one).
     pub fn at_length(&self, dist: f64) -> Option<(Vec2, Vec2)> {
         let segs = self.polyline().segments();

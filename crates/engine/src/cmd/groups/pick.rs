@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadcraft_doc::Handle;
+use cadcraft_doc::{EntityKind, Handle};
 use serde_json::{Value, json};
 
 use super::super::{CommandSpec, bad};
@@ -29,37 +29,80 @@ const MEMBER_PICKS: &[&str] = &["groupedit", "-group"];
 
 /// `hs` plus the other members of the selectable groups they belong to (in the space being
 /// edited, visible, and inside an MSPACE viewport not on a layer frozen in it), when PICKSTYLE
-/// has group selection on. Order: `hs` first.
+/// has group selection on (bit 1), and the boundary objects of the associative hatches among them
+/// when it has associative hatch selection on (bit 2). Order: `hs` first.
 pub(crate) fn expand(s: &Session, hs: Vec<Handle>) -> Vec<Handle> {
-    if s.settings.pickstyle & 1 == 0 || hs.is_empty() || s.running.as_ref().is_some_and(|r| MEMBER_PICKS.contains(&r.id.as_str())) {
+    let groups = s.settings.pickstyle & 1 != 0 && !s.running.as_ref().is_some_and(|r| MEMBER_PICKS.contains(&r.id.as_str()));
+    let hatches = s.settings.pickstyle & 2 != 0;
+    if hs.is_empty() {
         return hs;
     }
     let Ok(d) = s.doc() else { return hs };
-    if !d.groups.iter().any(|g| g.selectable) {
-        return hs;
-    }
     let space = s.space();
     let Some(store) = d.space(&space) else { return hs };
+    // A clipped viewport and its clip boundary are picked together, so they move, scale and
+    // erase as one.
+    let clips: Vec<(Handle, Handle)> = if space.is_paper() {
+        store
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Viewport(v) => v.clip.filter(|c| store.get(*c).is_some()).map(|c| (e.handle, c)),
+                _ => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !(groups || hatches || !clips.is_empty()) {
+        return hs;
+    }
     let frozen = s.viewport_frozen();
-    // Member → its selectable groups, built once (window selections may hold many objects).
-    let mut of: HashMap<Handle, Vec<usize>> = HashMap::new();
-    for (i, g) in d.groups.iter().enumerate().filter(|(_, g)| g.selectable) {
-        for m in &g.members {
-            of.entry(*m).or_default().push(i);
+    let mut seen: HashSet<Handle> = hs.iter().copied().collect();
+    let mut out = hs.clone();
+    if groups && d.groups.iter().any(|g| g.selectable) {
+        // Member → its selectable groups, built once (window selections may hold many objects).
+        let mut of: HashMap<Handle, Vec<usize>> = HashMap::new();
+        for (i, g) in d.groups.iter().enumerate().filter(|(_, g)| g.selectable) {
+            for m in &g.members {
+                of.entry(*m).or_default().push(i);
+            }
+        }
+        let mut done: HashSet<usize> = HashSet::new();
+        for h in &hs {
+            for gi in of.get(h).into_iter().flatten() {
+                if !done.insert(*gi) {
+                    continue;
+                }
+                let Some(g) = d.groups.get(*gi) else { continue };
+                for m in &g.members {
+                    if store.get(*m).is_some_and(|e| crate::select::selectable(d, e, frozen)) && seen.insert(*m) {
+                        out.push(*m);
+                    }
+                }
+            }
         }
     }
-    let mut seen: HashSet<Handle> = hs.iter().copied().collect();
-    let mut done: HashSet<usize> = HashSet::new();
-    let mut out = hs.clone();
-    for h in &hs {
-        for gi in of.get(h).into_iter().flatten() {
-            if !done.insert(*gi) {
+    if !clips.is_empty() {
+        let picked = out.clone();
+        for h in &picked {
+            for (vp, clip) in &clips {
+                let other = if h == vp { *clip } else if h == clip { *vp } else { continue };
+                if seen.insert(other) {
+                    out.push(other);
+                }
+            }
+        }
+    }
+    if hatches {
+        let picked = out.clone();
+        for h in &picked {
+            let Some(EntityKind::Hatch(hatch)) = store.get(*h).map(|e| &e.kind) else { continue };
+            if !hatch.associative {
                 continue;
             }
-            let Some(g) = d.groups.get(*gi) else { continue };
-            for m in &g.members {
-                if store.get(*m).is_some_and(|e| crate::select::selectable(d, e, frozen)) && seen.insert(*m) {
-                    out.push(*m);
+            for src in hatch.loops.iter().flat_map(|l| l.sources.iter()) {
+                if store.get(*src).is_some_and(|e| crate::select::selectable(d, e, frozen)) && seen.insert(*src) {
+                    out.push(*src);
                 }
             }
         }
